@@ -5,6 +5,7 @@ use std::str::FromStr;
 use tracereel_core::adapters::{discover_all_sessions, load_session_by_agent};
 use tracereel_core::causal::build_causal_graph;
 use tracereel_core::snapshot::CasStore;
+use tracereel_core::watcher::run_core_benchmark;
 use tracereel_core::{AgentKind, EventKind};
 
 #[derive(Parser)]
@@ -44,6 +45,11 @@ enum Commands {
         workspace: PathBuf,
         #[arg(long)]
         store: Option<PathBuf>,
+    },
+    /// Run CAS burst latency, storage savings, and Selective Undo + TOCTOU stress benchmarks.
+    Bench {
+        #[arg(long, default_value_t = 500)]
+        iterations: usize,
     },
 }
 
@@ -244,6 +250,33 @@ fn main() {
                 }
             }
         }
+        Commands::Bench { iterations } => match run_core_benchmark(iterations) {
+            Ok(report) => {
+                println!("=== TraceReel Core Engine Benchmark ===");
+                println!("Iterations          : {}", report.iterations);
+                println!(
+                    "CAS Storage Savings : {:.2}% (raw {} B -> stored {} B)",
+                    report.storage_savings_pct,
+                    report.total_raw_bytes,
+                    report.total_stored_bytes
+                );
+                println!(
+                    "Write Latency       : P50 = {:.2} ms | P95 = {:.2} ms",
+                    report.p50_write_us as f64 / 1000.0,
+                    report.p95_write_us as f64 / 1000.0
+                );
+                println!(
+                    "Safety Stress Suite : SelectiveUndo {}/25 | TOCTOU Guard {}/25 | Undo-of-Undo {}/25",
+                    report.selective_undo_passed,
+                    report.toctou_blocks_passed,
+                    report.undo_of_undo_passed
+                );
+            }
+            Err(err) => {
+                eprintln!("Benchmark failed: {err}");
+                std::process::exit(1);
+            }
+        },
     }
 }
 

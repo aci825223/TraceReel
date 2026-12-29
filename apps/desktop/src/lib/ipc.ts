@@ -1,10 +1,12 @@
 import type {
   AgentKind,
   LoadedSessionPayload,
+  RevisionWithDiff,
   RollbackPlan,
   RollbackTransaction,
   SandboxUndoDemoResult,
   TraceSessionSummary,
+  WatcherStatus,
 } from "../types/trace";
 
 export function isTauriRuntime(): boolean {
@@ -65,6 +67,57 @@ export async function revertRollback(
   return tauriInvoke<RollbackTransaction>("revert_rollback", {
     workspaceRoot,
     txId,
+  });
+}
+
+export async function startWorkspaceWatch(workspaceRoot: string): Promise<WatcherStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      active: true,
+      workspace_root: workspaceRoot,
+      store_root: `${workspaceRoot}/.tracereel`,
+      started_at_ms: Date.now(),
+      baseline_files: 42,
+      captured_events: 0,
+      storage: {
+        total_revisions: 0,
+        total_raw_bytes: 0,
+        total_stored_bytes: 0,
+        deduplicated_count: 0,
+      },
+    };
+  }
+  return tauriInvoke<WatcherStatus>("start_workspace_watch", { workspaceRoot });
+}
+
+export async function stopWorkspaceWatch(): Promise<WatcherStatus | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<WatcherStatus | null>("stop_workspace_watch");
+}
+
+export async function getWatchStatus(): Promise<WatcherStatus | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<WatcherStatus | null>("get_watch_status");
+}
+
+export async function listCapturedRevisions(
+  workspaceRoot: string,
+  limit = 60
+): Promise<RevisionWithDiff[]> {
+  if (!isTauriRuntime()) return [];
+  return tauriInvoke<RevisionWithDiff[]>("list_captured_revisions", {
+    workspaceRoot,
+    limit,
+  });
+}
+
+export async function planRevisionUndo(
+  workspaceRoot: string,
+  revId: string
+): Promise<RollbackPlan> {
+  return tauriInvoke<RollbackPlan>("plan_revision_undo", {
+    workspaceRoot,
+    revId,
   });
 }
 

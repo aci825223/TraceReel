@@ -8,9 +8,9 @@ use uuid::Uuid;
 use walkdir::{DirEntry, WalkDir};
 
 const ZSTD_LEVEL: i32 = 3;
-const DEFAULT_MAX_FILE_BYTES: u64 = 10 * 1024 * 1024; // 10 MiB
+pub const DEFAULT_MAX_FILE_BYTES: u64 = 10 * 1024 * 1024; // 10 MiB
 
-const IGNORED_DIRS: &[&str] = &[
+pub const IGNORED_DIRS: &[&str] = &[
     ".git",
     ".tracereel",
     "node_modules",
@@ -286,7 +286,7 @@ fn is_ignored_entry(entry: &DirEntry) -> bool {
     false
 }
 
-fn is_sensitive_file(path: &Path) -> bool {
+pub fn is_sensitive_file(path: &Path) -> bool {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -295,7 +295,17 @@ fn is_sensitive_file(path: &Path) -> bool {
     name == ".env" || name.starts_with(".env.") || name.ends_with(".pem") || name.ends_with(".key")
 }
 
-fn looks_binary(bytes: &[u8]) -> bool {
+pub fn is_ignored_relative_path(rel_path: &str) -> bool {
+    let norm = rel_path.replace('\\', "/");
+    for seg in norm.split('/') {
+        if IGNORED_DIRS.contains(&seg) || seg.starts_with(".tracereel-tmp-") || seg.starts_with(".tracereel-old-") {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn looks_binary(bytes: &[u8]) -> bool {
     let sample = &bytes[..bytes.len().min(8192)];
     sample.contains(&0)
 }

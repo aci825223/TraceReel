@@ -4,6 +4,8 @@ pub mod error;
 pub mod model;
 pub mod rollback;
 pub mod snapshot;
+pub mod storage;
+pub mod watcher;
 
 pub use error::{Result, TraceReelError};
 pub use model::{

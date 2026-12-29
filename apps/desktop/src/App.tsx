@@ -6,6 +6,7 @@ import {
   RiHistoryLine,
   RiPauseFill,
   RiPlayFill,
+  RiRecordCircleLine,
   RiSkipBackLine,
   RiSkipForwardLine,
   RiZoomInLine,
@@ -13,8 +14,12 @@ import {
 } from "@remixicon/react";
 import { Kbd } from "@/components/base/kbd/kbd";
 import { Spinner } from "@/components/base/spinner/spinner";
-import { DiffWorkbench } from "@/components/tracereel/DiffWorkbench";
+import {
+  DiffWorkbench,
+  type RealUndoTarget,
+} from "@/components/tracereel/DiffWorkbench";
 import { EventInspector } from "@/components/tracereel/EventInspector";
+import { HoverMarqueeText } from "@/components/tracereel/HoverMarqueeText";
 import { SelectiveUndoModal } from "@/components/tracereel/SelectiveUndoModal";
 import {
   type AgentFilter,
@@ -31,8 +36,21 @@ import {
   totalTokens,
 } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
-import { discoverSessions, isTauriRuntime, loadSession } from "@/lib/ipc";
-import type { LoadedSessionPayload, TraceSessionSummary } from "@/types/trace";
+import {
+  discoverSessions,
+  getWatchStatus,
+  isTauriRuntime,
+  listCapturedRevisions,
+  loadSession,
+  startWorkspaceWatch,
+  stopWorkspaceWatch,
+} from "@/lib/ipc";
+import type {
+  LoadedSessionPayload,
+  RevisionWithDiff,
+  TraceSessionSummary,
+  WatcherStatus,
+} from "@/types/trace";
 import { cx } from "@/utils/cx";
 
 const PLAYBACK_SPEEDS = [1, 2, 5] as const;
@@ -58,6 +76,15 @@ export function App() {
 
   const [undoModalOpen, setUndoModalOpen] = useState(false);
   const [undoFileHint, setUndoFileHint] = useState<string | undefined>(undefined);
+  const [realUndoTarget, setRealUndoTarget] = useState<RealUndoTarget | null>(null);
+
+  // Live Shadow FS Watcher state
+  const [diffTab, setDiffTab] = useState<"session" | "live">("session");
+  const [watchPath, setWatchPath] = useState<string>("D:\\TraceReel");
+  const [watchStatus, setWatchStatus] = useState<WatcherStatus | null>(null);
+  const [watchError, setWatchError] = useState<string | null>(null);
+  const [watchBusy, setWatchBusy] = useState(false);
+  const [liveRevisions, setLiveRevisions] = useState<RevisionWithDiff[]>([]);
 
   const fetchSessions = useCallback(async () => {
     setLoadingSessions(true);
@@ -75,7 +102,69 @@ export function App() {
 
   useEffect(() => {
     void fetchSessions();
+    void getWatchStatus().then((st) => {
+      if (st) {
+        setWatchStatus(st);
+        setWatchPath(st.workspace_root);
+      }
+    });
   }, [fetchSessions]);
+
+  // Refresh live captured revisions while watcher is active or when viewing Live tab
+  const refreshLiveRevisions = useCallback(async (targetRoot: string) => {
+    if (!targetRoot.trim()) return;
+    try {
+      const [st, revs] = await Promise.all([
+        getWatchStatus(),
+        listCapturedRevisions(targetRoot, 60),
+      ]);
+      if (st) setWatchStatus(st);
+      setLiveRevisions(revs);
+    } catch {
+      // ignore transient poll errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!watchStatus?.active && diffTab !== "live") return;
+    const root = watchStatus?.workspace_root ?? watchPath;
+    void refreshLiveRevisions(root);
+    if (!watchStatus?.active) return;
+
+    const timer = window.setInterval(() => {
+      void refreshLiveRevisions(root);
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [diffTab, refreshLiveRevisions, watchPath, watchStatus?.active, watchStatus?.workspace_root]);
+
+  const handleStartWatch = useCallback(async () => {
+    setWatchBusy(true);
+    setWatchError(null);
+    try {
+      const st = await startWorkspaceWatch(watchPath);
+      setWatchStatus(st);
+      setWatchPath(st.workspace_root);
+      setDiffTab("live");
+      await refreshLiveRevisions(st.workspace_root);
+    } catch (err) {
+      setWatchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWatchBusy(false);
+    }
+  }, [refreshLiveRevisions, watchPath]);
+
+  const handleStopWatch = useCallback(async () => {
+    setWatchBusy(true);
+    setWatchError(null);
+    try {
+      const st = await stopWorkspaceWatch();
+      setWatchStatus(st);
+    } catch (err) {
+      setWatchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWatchBusy(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!selectedSummary) return;
@@ -84,6 +173,15 @@ export function App() {
     setLoadError(null);
     setIsPlaying(false);
     setZoom(1);
+
+    // Pre-fill watchPath with a real subfolder workspace when not actively watching
+    if (
+      !watchStatus?.active &&
+      selectedSummary.workspace_root &&
+      selectedSummary.workspace_root.trim().length > 3
+    ) {
+      setWatchPath(selectedSummary.workspace_root);
+    }
 
     loadSession(selectedSummary.agent, selectedSummary.session_id)
       .then((payload) => {
@@ -106,7 +204,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedSummary]);
+  }, [selectedSummary, watchStatus?.active]);
 
   const events = loaded?.session.events ?? [];
   const causalGraph = loaded?.causal_graph ?? null;
@@ -195,7 +293,14 @@ export function App() {
     : null;
 
   const openSelectiveUndo = useCallback((fileHint?: string) => {
+    setRealUndoTarget(null);
     setUndoFileHint(fileHint);
+    setUndoModalOpen(true);
+  }, []);
+
+  const openRealUndo = useCallback((target: RealUndoTarget) => {
+    setRealUndoTarget(target);
+    setUndoFileHint(target.relativePath);
     setUndoModalOpen(true);
   }, []);
 
@@ -207,6 +312,8 @@ export function App() {
   const handleRefreshSessions = useCallback(() => {
     void fetchSessions();
   }, [fetchSessions]);
+
+  const isWatching = Boolean(watchStatus?.active);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background-full text-text-primary">
@@ -238,8 +345,8 @@ export function App() {
                 )}
               />
             )}
-            <h1 className="truncate text-body-2-semibold text-text-primary">
-              {selectedSummary?.title || t.selectSessionPrompt}
+            <h1 className="min-w-0 max-w-md text-body-2-semibold text-text-primary">
+              <HoverMarqueeText text={selectedSummary?.title || t.selectSessionPrompt} />
             </h1>
             {selectedSummary && (
               <span className="hidden truncate font-code text-caption-2-regular text-text-tertiary md:inline">
@@ -252,9 +359,9 @@ export function App() {
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2">
             {causalGraph && (
-              <div className="hidden items-center gap-3 font-code text-caption-2-regular text-text-secondary tabular-nums xl:flex">
+              <div className="mr-1 hidden items-center gap-3 font-code text-caption-2-regular text-text-secondary tabular-nums xl:flex">
                 <span className="inline-flex items-center gap-1">
                   <RiGitBranchLine className="size-3.5 text-text-tertiary" aria-hidden />
                   {t.causalEdges(causalGraph.edges.length)}
@@ -277,6 +384,19 @@ export function App() {
                 )}
               </div>
             )}
+
+            <ToolbarButton
+              tone="outline"
+              icon={RiRecordCircleLine}
+              onClick={() => setDiffTab("live")}
+              className={cx(
+                isWatching && "border-status-rose-text/40 text-status-rose-text"
+              )}
+            >
+              {isWatching
+                ? t.recordingActive(liveRevisions.length)
+                : t.startRecording}
+            </ToolbarButton>
 
             <ToolbarButton
               tone="solid"
@@ -418,17 +538,33 @@ export function App() {
             events={events}
             activeIndex={activeIndex}
             touchedFiles={causalGraph?.touched_files ?? []}
+            activeTab={diffTab}
+            onTabChange={setDiffTab}
+            watchPath={watchPath}
+            onWatchPathChange={setWatchPath}
+            watchStatus={watchStatus}
+            watchError={watchError}
+            watchBusy={watchBusy}
+            liveRevisions={liveRevisions}
+            onStartWatch={() => void handleStartWatch()}
+            onStopWatch={() => void handleStopWatch()}
             onSelectIndex={handleSelectTimelineIndex}
             onOpenSelectiveUndo={openSelectiveUndo}
+            onOpenRealUndo={openRealUndo}
           />
         </div>
       </main>
 
-      {/* Selective Step Undo Modal */}
+      {/* Selective Step Undo Modal (Supports BOTH Real Workspace & Sandbox Demo) */}
       <SelectiveUndoModal
         isOpen={undoModalOpen}
         fileHint={undoFileHint}
+        realTarget={realUndoTarget}
         onOpenChange={setUndoModalOpen}
+        onRealRollbackApplied={() => {
+          const root = watchStatus?.workspace_root ?? watchPath;
+          void refreshLiveRevisions(root);
+        }}
       />
     </div>
   );

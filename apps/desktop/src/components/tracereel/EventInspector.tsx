@@ -5,6 +5,7 @@ import {
   RiHistoryLine,
   RiTerminalBoxLine,
 } from "@remixicon/react";
+import { HoverMarqueeText } from "@/components/tracereel/HoverMarqueeText";
 import { ToolbarButton } from "@/components/tracereel/ToolbarButton";
 import {
   eventHeadline,
@@ -87,6 +88,7 @@ export const EventInspector = memo(function EventInspector({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(360);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   // Smooth rAF scroll camera controller (StrictMode-safe!)
   const targetScrollRef = useRef<number | null>(null);
@@ -389,6 +391,10 @@ export const EventInspector = memo(function EventInspector({
                 key={`${ev.id}-${ev.seq}`}
                 type="button"
                 onClick={() => onSelectIndex(idx)}
+                onPointerEnter={() => setHoveredIdx(idx)}
+                onPointerLeave={() =>
+                  setHoveredIdx((prev) => (prev === idx ? null : prev))
+                }
                 style={{
                   height: ROW_HEIGHT,
                   transform: `translate3d(0, ${LIST_PAD_Y + idx * ROW_HEIGHT}px, 0)`,
@@ -409,24 +415,25 @@ export const EventInspector = memo(function EventInspector({
                 >
                   #{ev.seq}
                 </span>
-                <span className="flex w-14 shrink-0 items-center gap-1.5">
+                <span className="flex w-[4.25rem] shrink-0 items-center gap-1.5">
                   <span className={cx("size-1.5 shrink-0 rounded-full", tone.dot)} aria-hidden />
-                  <span className={cx("truncate text-caption-2-medium", tone.text)}>
+                  <span className={cx("whitespace-nowrap text-caption-2-medium", tone.text)}>
                     {localizedEventBadge(ev.kind, locale)}
                   </span>
                 </span>
-                <span
+                <HoverMarqueeText
+                  text={eventHeadline(ev)}
+                  hovered={hoveredIdx === idx}
+                  speedPxPerSec={68}
                   className={cx(
-                    "min-w-0 flex-1 truncate text-caption-1-regular transition-colors duration-150",
+                    "flex-1 text-caption-1-regular transition-colors duration-150",
                     hasError
                       ? "text-status-rose-text"
                       : isSelected
                         ? "font-medium text-text-primary"
                         : "text-text-primary/85"
                   )}
-                >
-                  {eventHeadline(ev)}
-                </span>
+                />
                 <span className="shrink-0 font-code text-caption-2-regular text-text-tertiary tabular-nums">
                   {formatClockOffset(ev.timestamp_ms, startMs)}
                 </span>
@@ -508,7 +515,11 @@ function EventPayloadDetail({ event }: { event: TraceEvent }) {
               className="size-3.5 shrink-0 text-foreground-icon-secondary"
               aria-hidden
             />
-            <span className="min-w-0 flex-1 truncate">{k.command}</span>
+            <HoverMarqueeText
+              text={k.command}
+              speedPxPerSec={76}
+              className="flex-1"
+            />
             {k.exit_code != null && (
               <span
                 className={cx(

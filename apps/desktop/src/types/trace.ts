@@ -189,3 +189,38 @@ export interface SandboxUndoDemoResult {
   tx_committed: RollbackTransaction;
   restored_after_undo_of_undo: string;
 }
+
+export interface WatchStorageStats {
+  total_revisions: number;
+  total_raw_bytes: number;
+  total_stored_bytes: number;
+  deduplicated_count: number;
+}
+
+export interface WatcherStatus {
+  active: boolean;
+  workspace_root: string;
+  store_root: string;
+  started_at_ms: number;
+  baseline_files: number;
+  captured_events: number;
+  storage: WatchStorageStats;
+}
+
+export interface CapturedFileRevision {
+  rev_id: string;
+  workspace_root: string;
+  relative_path: string;
+  change_kind: FileChangeKind;
+  before_hash: string | null;
+  after_hash: string | null;
+  size_bytes: number;
+  compressed_bytes: number;
+  deduplicated: boolean;
+  timestamp_ms: number;
+}
+
+export interface RevisionWithDiff {
+  revision: CapturedFileRevision;
+  unified_diff: string | null;
+}

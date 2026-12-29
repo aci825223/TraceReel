@@ -9,6 +9,7 @@ import {
 } from "@remixicon/react";
 import { ThemeToggle } from "@/components/application/theme/theme-toggle";
 import { SearchField } from "@/components/base/search-field/search-field";
+import { HoverMarqueeText } from "@/components/tracereel/HoverMarqueeText";
 import { ToolbarButton } from "@/components/tracereel/ToolbarButton";
 import {
   agentDotClass,
@@ -59,6 +60,7 @@ export const SessionSidebar = memo(function SessionSidebar({
 }: SessionSidebarProps) {
   const { locale, toggleLocale, t } = useI18n();
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   const filterItems = useMemo(
     () => [
@@ -298,6 +300,10 @@ export const SessionSidebar = memo(function SessionSidebar({
                             key={key}
                             type="button"
                             onClick={() => onSelectSession(session)}
+                            onPointerEnter={() => setHoveredKey(key)}
+                            onPointerLeave={() =>
+                              setHoveredKey((prev) => (prev === key ? null : prev))
+                            }
                             className={cx(
                               "group relative flex w-full cursor-pointer flex-col rounded-md px-2 py-1.5 text-left transition-colors duration-150",
                               "outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
@@ -314,16 +320,16 @@ export const SessionSidebar = memo(function SessionSidebar({
                                   agentDotClass(session.agent)
                                 )}
                               />
-                              <span
+                              <HoverMarqueeText
+                                text={session.title || t.untitledThread}
+                                hovered={hoveredKey === key}
                                 className={cx(
-                                  "min-w-0 flex-1 truncate text-caption-1-regular",
+                                  "flex-1 text-caption-1-regular",
                                   selected
                                     ? "font-medium text-text-primary"
                                     : "text-text-primary/85"
                                 )}
-                              >
-                                {session.title || t.untitledThread}
-                              </span>
+                              />
                               <span className="shrink-0 font-code text-caption-2-regular text-text-tertiary tabular-nums">
                                 {relTime}
                               </span>

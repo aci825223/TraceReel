@@ -13,40 +13,66 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control";
 import { Spinner } from "@/components/base/spinner/spinner";
+import type { RealUndoTarget } from "@/components/tracereel/DiffWorkbench";
 import { ToolbarButton } from "@/components/tracereel/ToolbarButton";
 import { useI18n } from "@/lib/i18n";
-import { runSelectiveUndoSandboxDemo } from "@/lib/ipc";
-import type { SandboxUndoDemoResult } from "@/types/trace";
+import {
+  applyRollback,
+  planRevisionUndo,
+  revertRollback,
+  runSelectiveUndoSandboxDemo,
+} from "@/lib/ipc";
+import type {
+  RollbackPlan,
+  RollbackTransaction,
+  SandboxUndoDemoResult,
+} from "@/types/trace";
 import { cx } from "@/utils/cx";
 
 interface SelectiveUndoModalProps {
   isOpen: boolean;
   fileHint?: string;
+  realTarget?: RealUndoTarget | null;
   onOpenChange: (open: boolean) => void;
+  onRealRollbackApplied?: () => void;
 }
 
 export function SelectiveUndoModal({
   isOpen,
   fileHint,
+  realTarget,
   onOpenChange,
+  onRealRollbackApplied,
 }: SelectiveUndoModalProps) {
   const { locale, t } = useI18n();
+  const isRealMode = Boolean(realTarget);
+
   const [mode, setMode] = useState<"clean" | "conflict">("clean");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<SandboxUndoDemoResult | null>(null);
+  const [sandboxResult, setSandboxResult] = useState<SandboxUndoDemoResult | null>(null);
+  const [realPlan, setRealPlan] = useState<RollbackPlan | null>(null);
+  const [realTx, setRealTx] = useState<RollbackTransaction | null>(null);
   const [stage, setStage] = useState<"dry_run" | "committed" | "undone">("dry_run");
 
   const runDryRun = async (targetMode: "clean" | "conflict") => {
     setLoading(true);
     setError(null);
     setStage("dry_run");
+    setRealTx(null);
     try {
-      const res = await runSelectiveUndoSandboxDemo(
-        fileHint,
-        targetMode === "conflict"
-      );
-      setResult(res);
+      if (realTarget) {
+        const plan = await planRevisionUndo(realTarget.workspaceRoot, realTarget.revId);
+        setRealPlan(plan);
+        setSandboxResult(null);
+      } else {
+        const res = await runSelectiveUndoSandboxDemo(
+          fileHint,
+          targetMode === "conflict"
+        );
+        setSandboxResult(res);
+        setRealPlan(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -59,29 +85,74 @@ export function SelectiveUndoModal({
       void runDryRun(mode);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, mode, fileHint]);
+  }, [isOpen, mode, fileHint, realTarget?.revId]);
 
-  const primaryFile = result?.plan.files[0];
+  const handleApplyReal = async () => {
+    if (!realPlan) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const tx = await applyRollback(realPlan);
+      setRealTx(tx);
+      setStage("committed");
+      onRealRollbackApplied?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUndoReal = async () => {
+    if (!realTarget || !realTx) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const reverted = await revertRollback(realTarget.workspaceRoot, realTx.tx_id);
+      setRealTx(reverted);
+      setStage("undone");
+      onRealRollbackApplied?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const activePlan = isRealMode ? realPlan : sandboxResult?.plan ?? null;
+  const primaryFile = activePlan?.files[0] ?? null;
+  const txLabel = isRealMode
+    ? realTx?.tx_id ?? activePlan?.plan_id ?? ""
+    : sandboxResult?.tx_committed.tx_id ?? "";
 
   return (
     <Modal isOpen={isOpen} onOpenChange={onOpenChange} size="xl">
       {({ close }) => (
         <>
-          <ModalHeader title={t.modalTitle} description={t.modalDesc} />
+          <ModalHeader
+            title={isRealMode ? t.realModalTitle : t.modalTitle}
+            description={isRealMode ? t.realModalDesc : t.modalDesc}
+          />
           <ModalBody className="flex flex-col gap-3.5">
-            {/* Mode Switcher + Neutral Outline Re-run */}
+            {/* Mode Switcher (Sandbox only) + Neutral Re-run */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <SegmentedControl
-                aria-label={t.modalTitle}
-                selectedKeys={new Set([mode])}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  if (first === "clean" || first === "conflict") setMode(first);
-                }}
-              >
-                <SegmentedControlItem id="clean">{t.scenarioClean}</SegmentedControlItem>
-                <SegmentedControlItem id="conflict">{t.scenarioConflict}</SegmentedControlItem>
-              </SegmentedControl>
+              {!isRealMode ? (
+                <SegmentedControl
+                  aria-label={t.modalTitle}
+                  selectedKeys={new Set([mode])}
+                  onSelectionChange={(keys) => {
+                    const first = Array.from(keys)[0];
+                    if (first === "clean" || first === "conflict") setMode(first);
+                  }}
+                >
+                  <SegmentedControlItem id="clean">{t.scenarioClean}</SegmentedControlItem>
+                  <SegmentedControlItem id="conflict">{t.scenarioConflict}</SegmentedControlItem>
+                </SegmentedControl>
+              ) : (
+                <span className="font-code text-caption-1-medium text-text-secondary">
+                  {realTarget?.workspaceRoot}
+                </span>
+              )}
 
               <ToolbarButton
                 tone="outline"
@@ -106,7 +177,7 @@ export function SelectiveUndoModal({
               </div>
             )}
 
-            {!loading && result && primaryFile && (
+            {!loading && activePlan && primaryFile && (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator-border bg-background-secondary-default px-3 py-2">
                   <div className="flex items-center gap-2.5">
@@ -135,26 +206,34 @@ export function SelectiveUndoModal({
                     </span>
                   </div>
                   <span className="font-code text-caption-2-regular text-text-tertiary">
-                    tx: {result.tx_committed.tx_id.slice(0, 14)}
+                    tx: {txLabel.slice(0, 14)}
                   </span>
                 </div>
 
-                {/* Warning Banner */}
+                {/* Status / Semantic Warning Banner */}
                 <div
                   className={cx(
                     "flex items-start gap-2 rounded-lg border px-3 py-2 text-caption-1-regular",
-                    primaryFile.status === "conflict"
-                      ? "border-status-rose-text/25 bg-status-rose-background/40 text-status-rose-text"
-                      : "border-separator-border bg-background-secondary-default/70 text-text-secondary"
+                    stage === "committed"
+                      ? "border-status-lime-text/30 bg-status-lime-background/35 text-status-lime-text"
+                      : stage === "undone"
+                        ? "border-status-purple-text/30 bg-status-purple-background/35 text-status-purple-text"
+                        : primaryFile.status === "conflict"
+                          ? "border-status-rose-text/25 bg-status-rose-background/40 text-status-rose-text"
+                          : "border-separator-border bg-background-secondary-default/70 text-text-secondary"
                   )}
                 >
                   <RiErrorWarningLine className="mt-0.5 size-4 shrink-0" aria-hidden />
                   <span>
-                    {locale === "zh"
-                      ? primaryFile.status === "conflict"
-                        ? t.conflictWarningFallback
-                        : t.semanticWarningFallback
-                      : (primaryFile.warning ?? result.plan.semantic_warning)}
+                    {stage === "committed" && isRealMode
+                      ? t.realRollbackSuccess
+                      : stage === "undone" && isRealMode
+                        ? t.realUndoRestored
+                        : locale === "zh"
+                          ? primaryFile.status === "conflict"
+                            ? t.conflictWarningFallback
+                            : t.semanticWarningFallback
+                          : (primaryFile.warning ?? activePlan.semantic_warning)}
                   </span>
                 </div>
 
@@ -167,7 +246,7 @@ export function SelectiveUndoModal({
                         : t.dryRunPatchTitle}
                     </div>
                     <pre className="max-h-56 overflow-auto bg-background-full p-3 font-code text-caption-2-regular leading-5 text-text-primary">
-                      {primaryFile.preview_diff ?? result.merged_result}
+                      {primaryFile.preview_diff ?? primaryFile.proposed_content ?? "(no diff)"}
                     </pre>
                   </div>
 
@@ -190,9 +269,9 @@ export function SelectiveUndoModal({
                       )}
                     </div>
                     <pre className="max-h-56 overflow-auto bg-background-full p-3 font-code text-caption-2-regular leading-5 text-text-secondary">
-                      {stage === "undone"
-                        ? result.restored_after_undo_of_undo
-                        : result.merged_result}
+                      {stage === "undone" && sandboxResult
+                        ? sandboxResult.restored_after_undo_of_undo
+                        : primaryFile.proposed_content ?? "(file deleted)"}
                     </pre>
                   </div>
                 </div>
@@ -219,14 +298,21 @@ export function SelectiveUndoModal({
             <Button variant="secondary" size="small" onClick={close}>
               {t.close}
             </Button>
-            {result && result.plan.conflict_count === 0 && stage === "dry_run" && (
+            {activePlan && activePlan.conflict_count === 0 && stage === "dry_run" && (
               <Button
                 variant="primary"
                 size="small"
                 leadingIcon={RiCheckDoubleLine}
-                onClick={() => setStage("committed")}
+                disabled={loading}
+                onClick={() => {
+                  if (isRealMode) {
+                    void handleApplyReal();
+                  } else {
+                    setStage("committed");
+                  }
+                }}
               >
-                {t.applySelectiveUndo}
+                {isRealMode ? t.applyRealRollback : t.applySelectiveUndo}
               </Button>
             )}
             {stage === "committed" && (
@@ -234,7 +320,14 @@ export function SelectiveUndoModal({
                 variant="secondary"
                 size="small"
                 leadingIcon={RiHistoryLine}
-                onClick={() => setStage("undone")}
+                disabled={loading}
+                onClick={() => {
+                  if (isRealMode) {
+                    void handleUndoReal();
+                  } else {
+                    setStage("undone");
+                  }
+                }}
               >
                 {t.undoThisRollback}
               </Button>

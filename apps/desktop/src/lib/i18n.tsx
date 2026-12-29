@@ -68,6 +68,26 @@ const DICTIONARY = {
 
     // Diff Workbench
     diffDefaultTitle: "工作区 Diff 与文件脉冲",
+    tabSessionDiff: "会话 Diff",
+    tabLiveCaptures: (n: number) => `实时快照 (${n})`,
+    startRecording: "实时录制工作区",
+    stopRecording: "停止录制",
+    recordingActive: (n: number) => `录制中 · ${n} 次捕获`,
+    watchPathPlaceholder: "输入要监控的项目目录（如 D:\\TraceReel）",
+    watchStartBtn: "开启 CAS 黑匣子",
+    watchStopBtn: "停止监听",
+    watchBaselineSummary: (files: number, revs: number) =>
+      `基线 ${files} 个文件 · 已捕获 ${revs} 次变更`,
+    noLiveRevisionsYet: "尚未捕获实时文件改动",
+    noLiveRevisionsHint:
+      "开启后，任意 Agent（Codex / OpenCode / Antigravity / Claude Code）或编辑器保存文件都会自动写入 BLAKE3+Zstd 影子快照，并支持对真实磁盘文件执行单步选择性回滚。",
+    realUndoThisRevision: "真实选择性回滚此步",
+    realModalTitle: "真实工作区选择性回滚 — 反向三方合并",
+    realModalDesc:
+      "直接基于本地 CAS 快照计算反向三方合并，提交后将原子替换磁盘文件，并保留回滚前备份支持一键恢复。",
+    applyRealRollback: "确认写入磁盘（事务保护）",
+    realRollbackSuccess: "已安全写入工作区，后续非重叠改动已完好保留。",
+    realUndoRestored: "已从 CAS 备份无损还原回滚前的文件状态。",
     selectiveUndoDryRun: "选择性回滚预演",
     filesStripLabel: "变更文件",
     truncatedDiffLines: (n: number) => `已折叠剩余 ${n} 行 Diff 以保持 120fps 拖动流畅度。`,
@@ -173,6 +193,27 @@ const DICTIONARY = {
 
     // Diff Workbench
     diffDefaultTitle: "Workspace Diff & File Pulses",
+    tabSessionDiff: "Session Diff",
+    tabLiveCaptures: (n: number) => `Live Snapshots (${n})`,
+    startRecording: "Record Workspace",
+    stopRecording: "Stop Recording",
+    recordingActive: (n: number) => `REC · ${n} captured`,
+    watchPathPlaceholder: "Project folder to watch (e.g. D:\\TraceReel)",
+    watchStartBtn: "Start CAS Watcher",
+    watchStopBtn: "Stop Watcher",
+    watchBaselineSummary: (files: number, revs: number) =>
+      `${files} baseline files · ${revs} captured edits`,
+    noLiveRevisionsYet: "No live file changes captured yet",
+    noLiveRevisionsHint:
+      "Once active, every edit by Codex, OpenCode, Antigravity, Claude Code, or your editor is captured into BLAKE3+Zstd shadow snapshots with real disk Selective Step Undo.",
+    realUndoThisRevision: "Real Selective Undo",
+    realModalTitle: "Live Workspace Selective Undo — Reverse 3-Way Merge",
+    realModalDesc:
+      "Computes reverse 3-way merge from real CAS snapshots, verifies live BLAKE3 hashes against TOCTOU races, and supports one-click Undo-of-Undo.",
+    applyRealRollback: "Apply to Workspace (Transactional)",
+    realRollbackSuccess:
+      "Applied atomically to disk while preserving later non-overlapping edits.",
+    realUndoRestored: "Restored exact pre-rollback state losslessly from CAS backup.",
     selectiveUndoDryRun: "Selective Undo Dry-Run",
     filesStripLabel: "Files",
     truncatedDiffLines: (n: number) =>

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use tauri::State;
 use tracereel_core::adapters::{discover_all_sessions, load_session_by_agent};
 use tracereel_core::causal::{CausalGraph, build_causal_graph};
 use tracereel_core::rollback::{
@@ -8,6 +9,11 @@ use tracereel_core::rollback::{
     undo_rollback,
 };
 use tracereel_core::snapshot::CasStore;
+use tracereel_core::storage::TraceIndex;
+use tracereel_core::watcher::{
+    BenchmarkReport, RevisionWithDiff, WatcherManager, WatcherStatus, compute_revision_diff,
+    normalize_ws_key, plan_revision_selective_undo, run_core_benchmark,
+};
 use tracereel_core::{AgentKind, TraceSession, TraceSessionSummary};
 
 #[derive(Serialize)]
@@ -34,8 +40,27 @@ struct SandboxUndoDemoResult {
     restored_after_undo_of_undo: String,
 }
 
-fn default_cas_dir(workspace_root: &str) -> PathBuf {
-    PathBuf::from(workspace_root).join(".tracereel")
+/// Resolve a safe CAS store directory for a workspace.
+/// Avoids creating `.tracereel` at a bare drive root like `D:\`; uses app data dir instead
+/// for drive roots, and `<workspace>/.tracereel` for normal project folders.
+fn resolve_cas_dir(workspace_root: &str) -> PathBuf {
+    let ws = PathBuf::from(workspace_root);
+    let is_drive_root = ws.parent().is_none()
+        || workspace_root.trim().len() <= 3;
+    if is_drive_root {
+        let drive_tag: String = workspace_root
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        return std::env::temp_dir()
+            .join("tracereel-stores")
+            .join(if drive_tag.is_empty() {
+                "root".to_string()
+            } else {
+                drive_tag
+            });
+    }
+    ws.join(".tracereel")
 }
 
 #[tauri::command]
@@ -54,6 +79,83 @@ fn load_session(agent: AgentKind, session_id: String) -> Result<LoadedSessionPay
 }
 
 #[tauri::command]
+fn start_workspace_watch(
+    watcher: State<'_, WatcherManager>,
+    workspace_root: String,
+) -> Result<WatcherStatus, String> {
+    let trimmed = workspace_root.trim();
+    if trimmed.is_empty() {
+        return Err("Workspace path cannot be empty".to_string());
+    }
+    let ws_path = Path::new(trimmed);
+    if !ws_path.exists() || !ws_path.is_dir() {
+        return Err(format!("Workspace directory does not exist: {trimmed}"));
+    }
+    // Guard against accidentally baseline-scanning an entire drive root (e.g. D:\)
+    if trimmed.len() <= 3 && trimmed.contains(':') {
+        return Err(
+            "Refusing to watch an entire drive root (e.g. D:\\). Pick a specific project folder like D:\\TraceReel."
+                .to_string(),
+        );
+    }
+    let store_dir = resolve_cas_dir(trimmed);
+    watcher
+        .start(ws_path, &store_dir)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn stop_workspace_watch(watcher: State<'_, WatcherManager>) -> Option<WatcherStatus> {
+    watcher.stop()
+}
+
+#[tauri::command]
+fn get_watch_status(watcher: State<'_, WatcherManager>) -> Option<WatcherStatus> {
+    watcher.status()
+}
+
+#[tauri::command]
+fn list_captured_revisions(
+    workspace_root: String,
+    limit: Option<usize>,
+) -> Result<Vec<RevisionWithDiff>, String> {
+    let trimmed = workspace_root.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let store_dir = resolve_cas_dir(trimmed);
+    if !store_dir.join("index.sqlite").exists() {
+        return Ok(Vec::new());
+    }
+    let canon_ws = fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+    let ws_key = normalize_ws_key(&canon_ws);
+
+    let cas = CasStore::open(&store_dir).map_err(|e| e.to_string())?;
+    let index = TraceIndex::open(&store_dir).map_err(|e| e.to_string())?;
+    let revs = index
+        .list_revisions(&ws_key, limit.unwrap_or(80))
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::with_capacity(revs.len());
+    for rev in revs {
+        let unified_diff = compute_revision_diff(&cas, &rev);
+        out.push(RevisionWithDiff {
+            revision: rev,
+            unified_diff,
+        });
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn plan_revision_undo(workspace_root: String, rev_id: String) -> Result<RollbackPlan, String> {
+    let store_dir = resolve_cas_dir(workspace_root.trim());
+    let cas = CasStore::open(&store_dir).map_err(|e| e.to_string())?;
+    let index = TraceIndex::open(&store_dir).map_err(|e| e.to_string())?;
+    plan_revision_selective_undo(&cas, &index, &rev_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn plan_rollback(input: PlanRollbackInput) -> Result<RollbackPlan, String> {
     plan_selective_undo(&input.workspace_root, input.step_id, &input.changes)
         .map_err(|e| e.to_string())
@@ -61,14 +163,19 @@ fn plan_rollback(input: PlanRollbackInput) -> Result<RollbackPlan, String> {
 
 #[tauri::command]
 fn apply_rollback(plan: RollbackPlan) -> Result<RollbackTransaction, String> {
-    let cas = CasStore::open(default_cas_dir(&plan.workspace_root)).map_err(|e| e.to_string())?;
+    let cas = CasStore::open(resolve_cas_dir(&plan.workspace_root)).map_err(|e| e.to_string())?;
     apply_rollback_plan(&cas, &plan).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn revert_rollback(workspace_root: String, tx_id: String) -> Result<RollbackTransaction, String> {
-    let cas = CasStore::open(default_cas_dir(&workspace_root)).map_err(|e| e.to_string())?;
+    let cas = CasStore::open(resolve_cas_dir(&workspace_root)).map_err(|e| e.to_string())?;
     undo_rollback(&cas, &tx_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_core_benchmark_cmd(iterations: Option<usize>) -> Result<BenchmarkReport, String> {
+    run_core_benchmark(iterations.unwrap_or(300)).map_err(|e| e.to_string())
 }
 
 /// Sanitize an arbitrary path hint (which may be a Windows absolute path like `/D:/TraceReel/README.md`)
@@ -260,12 +367,19 @@ fn run_selective_undo_sandbox_demo(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(WatcherManager::default())
         .invoke_handler(tauri::generate_handler![
             discover_sessions,
             load_session,
+            start_workspace_watch,
+            stop_workspace_watch,
+            get_watch_status,
+            list_captured_revisions,
+            plan_revision_undo,
             plan_rollback,
             apply_rollback,
             revert_rollback,
+            run_core_benchmark_cmd,
             run_selective_undo_sandbox_demo
         ])
         .run(tauri::generate_context!())
