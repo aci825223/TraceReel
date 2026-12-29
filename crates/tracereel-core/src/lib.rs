@@ -1,6 +1,7 @@
 pub mod adapters;
 pub mod causal;
 pub mod error;
+pub mod export;
 pub mod model;
 pub mod rollback;
 pub mod snapshot;

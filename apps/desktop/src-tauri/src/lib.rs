@@ -3,7 +3,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::State;
 use tracereel_core::adapters::{discover_all_sessions, load_session_by_agent};
-use tracereel_core::causal::{CausalGraph, build_causal_graph};
+use tracereel_core::causal::{
+    CausalGraph, FusionSummary, build_causal_graph, fuse_live_revisions_into_session,
+};
+use tracereel_core::export::{
+    ExportHtmlResult, RedactionOptions, export_interactive_html_to_file,
+};
 use tracereel_core::rollback::{
     RollbackPlan, RollbackTransaction, StepFileChange, apply_rollback_plan, plan_selective_undo,
     undo_rollback,
@@ -20,6 +25,8 @@ use tracereel_core::{AgentKind, TraceSession, TraceSessionSummary};
 struct LoadedSessionPayload {
     session: TraceSession,
     causal_graph: CausalGraph,
+    fusion: FusionSummary,
+    fusion_workspace: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,14 +75,129 @@ fn discover_sessions(limit_per_agent: Option<usize>) -> Vec<TraceSessionSummary>
     discover_all_sessions(limit_per_agent.or(Some(80)))
 }
 
-#[tauri::command]
-fn load_session(agent: AgentKind, session_id: String) -> Result<LoadedSessionPayload, String> {
-    let session = load_session_by_agent(agent, &session_id).map_err(|e| e.to_string())?;
+fn load_and_fuse_session(
+    watcher: &WatcherManager,
+    agent: AgentKind,
+    session_id: &str,
+) -> Result<LoadedSessionPayload, String> {
+    let mut session = load_session_by_agent(agent, session_id).map_err(|e| e.to_string())?;
+    let mut fusion = FusionSummary::default();
+    let mut fusion_workspace: Option<String> = None;
+
+    // Candidate workspace for live CAS auto-attribution:
+    // 1. Currently watched workspace if active (or matching)
+    // 2. Session's own workspace_root if it has a .tracereel/index.sqlite
+    let active_watch_ws = watcher.status().map(|st| st.workspace_root);
+    let candidate_ws = active_watch_ws.or_else(|| {
+        session
+            .summary
+            .workspace_root
+            .as_deref()
+            .filter(|p| p.trim().len() > 3)
+            .map(|p| p.to_string())
+    });
+
+    if let Some(ws_root) = candidate_ws {
+        let store_dir = resolve_cas_dir(&ws_root);
+        if store_dir.join("index.sqlite").exists() {
+            if let (Ok(cas), Ok(index)) = (CasStore::open(&store_dir), TraceIndex::open(&store_dir))
+            {
+                let canon_ws =
+                    fs::canonicalize(&ws_root).unwrap_or_else(|_| PathBuf::from(&ws_root));
+                let ws_key = normalize_ws_key(&canon_ws);
+                if let Ok(revs) = index.list_revisions(&ws_key, 200) {
+                    if !revs.is_empty() {
+                        fusion = fuse_live_revisions_into_session(&mut session, &cas, &revs);
+                        if fusion.fused_count > 0 {
+                            fusion_workspace = Some(ws_key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let causal_graph = build_causal_graph(&session);
     Ok(LoadedSessionPayload {
         session,
         causal_graph,
+        fusion,
+        fusion_workspace,
     })
+}
+
+#[tauri::command]
+fn load_session(
+    watcher: State<'_, WatcherManager>,
+    agent: AgentKind,
+    session_id: String,
+) -> Result<LoadedSessionPayload, String> {
+    load_and_fuse_session(&watcher, agent, &session_id)
+}
+
+#[tauri::command]
+fn export_session_html(
+    watcher: State<'_, WatcherManager>,
+    agent: AgentKind,
+    session_id: String,
+    redact_secrets: Option<bool>,
+    mask_home_paths: Option<bool>,
+) -> Result<ExportHtmlResult, String> {
+    let payload = load_and_fuse_session(&watcher, agent, &session_id)?;
+    let opts = RedactionOptions {
+        redact_secrets: redact_secrets.unwrap_or(true),
+        mask_home_paths: mask_home_paths.unwrap_or(true),
+    };
+
+    let safe_id: String = session_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect();
+    let ts_tag = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let file_name = format!("tracereel-{}-{}-{}.html", agent.as_str(), safe_id, ts_tag);
+
+    let out_dir = dirs::desktop_dir()
+        .or_else(dirs::document_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("TraceReel-Replays");
+    let out_path = out_dir.join(file_name);
+
+    export_interactive_html_to_file(&payload.session, &payload.causal_graph, &opts, &out_path)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_exported_file(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err(format!("Exported file not found: {path}"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -371,6 +493,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             discover_sessions,
             load_session,
+            export_session_html,
+            open_exported_file,
             start_workspace_watch,
             stop_workspace_watch,
             get_watch_status,

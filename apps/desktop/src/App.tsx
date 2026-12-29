@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   RiBugLine,
+  RiFileDownloadLine,
   RiFileEditLine,
   RiGitBranchLine,
   RiHistoryLine,
   RiPauseFill,
   RiPlayFill,
+  RiPulseLine,
   RiRecordCircleLine,
   RiSkipBackLine,
   RiSkipForwardLine,
@@ -19,6 +21,7 @@ import {
   type RealUndoTarget,
 } from "@/components/tracereel/DiffWorkbench";
 import { EventInspector } from "@/components/tracereel/EventInspector";
+import { ExportHtmlModal } from "@/components/tracereel/ExportHtmlModal";
 import { HoverMarqueeText } from "@/components/tracereel/HoverMarqueeText";
 import { SelectiveUndoModal } from "@/components/tracereel/SelectiveUndoModal";
 import {
@@ -77,6 +80,8 @@ export function App() {
   const [undoModalOpen, setUndoModalOpen] = useState(false);
   const [undoFileHint, setUndoFileHint] = useState<string | undefined>(undefined);
   const [realUndoTarget, setRealUndoTarget] = useState<RealUndoTarget | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [liveTailEnabled, setLiveTailEnabled] = useState(false);
 
   // Live Shadow FS Watcher state
   const [diffTab, setDiffTab] = useState<"session" | "live">("session");
@@ -208,6 +213,49 @@ export function App() {
 
   const events = loaded?.session.events ?? [];
   const causalGraph = loaded?.causal_graph ?? null;
+  const fusionSummary = loaded?.fusion ?? null;
+  const fusionWorkspace = loaded?.fusion_workspace ?? null;
+
+  // Live Session Tail (auto-refresh active session + fused CAS revisions every 1.8s without flicker)
+  useEffect(() => {
+    if (!liveTailEnabled || !selectedSummary) return;
+    let cancelled = false;
+
+    const pollOnce = async () => {
+      try {
+        const nextPayload = await loadSession(
+          selectedSummary.agent,
+          selectedSummary.session_id
+        );
+        if (cancelled) return;
+        setLoaded((prev) => {
+          const prevLen = prev?.session.events.length ?? 0;
+          const nextLen = nextPayload.session.events.length;
+          const prevLast = prev?.session.events[prevLen - 1]?.id;
+          const nextLast = nextPayload.session.events[nextLen - 1]?.id;
+          const prevFused = prev?.fusion?.fused_count ?? 0;
+          const nextFused = nextPayload.fusion?.fused_count ?? 0;
+
+          if (prevLen === nextLen && prevLast === nextLast && prevFused === nextFused) {
+            return prev;
+          }
+          // If user was parked at the tail, follow new events smoothly
+          setActiveIndex((curIdx) =>
+            curIdx >= Math.max(0, prevLen - 2) && nextLen > 0 ? nextLen - 1 : curIdx
+          );
+          return nextPayload;
+        });
+      } catch {
+        // ignore transient read lock during live write
+      }
+    };
+
+    const timer = window.setInterval(() => void pollOnce(), 1800);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [liveTailEnabled, selectedSummary]);
 
   const startMs = useMemo(() => {
     for (const ev of events) {
@@ -377,6 +425,11 @@ export function App() {
                 <span className="text-status-lime-text">
                   {t.filesCount(causalGraph.touched_files.length)}
                 </span>
+                {fusionSummary && fusionSummary.fused_count > 0 && (
+                  <span className="text-status-purple-text">
+                    {t.fusedBadge(fusionSummary.fused_count)}
+                  </span>
+                )}
                 {selectedSummary && totalTokens(selectedSummary.token_usage) > 0 && (
                   <span className="text-text-tertiary">
                     {t.tokensLabel(formatCompactNumber(totalTokens(selectedSummary.token_usage)))}
@@ -396,6 +449,15 @@ export function App() {
               {isWatching
                 ? t.recordingActive(liveRevisions.length)
                 : t.startRecording}
+            </ToolbarButton>
+
+            <ToolbarButton
+              tone="outline"
+              icon={RiFileDownloadLine}
+              disabled={!selectedSummary}
+              onClick={() => setExportModalOpen(true)}
+            >
+              {t.exportHtmlBtn}
             </ToolbarButton>
 
             <ToolbarButton
@@ -464,6 +526,17 @@ export function App() {
             >
               {t.nextFileEdit}
             </ToolbarButton>
+
+            <span className="mx-1.5 h-4 w-px bg-separator-border" aria-hidden />
+
+            <ToolbarButton
+              icon={RiPulseLine}
+              active={liveTailEnabled}
+              onClick={() => setLiveTailEnabled((v) => !v)}
+              className={cx(liveTailEnabled && "text-status-lime-text")}
+            >
+              {liveTailEnabled ? t.liveTailOn : t.liveTailOff}
+            </ToolbarButton>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -530,8 +603,10 @@ export function App() {
             activeIndex={activeIndex}
             isPlaying={isPlaying}
             startMs={startMs}
+            fusionWorkspace={fusionWorkspace}
             onSelectIndex={handleSelectTimelineIndex}
             onOpenSelectiveUndo={openSelectiveUndo}
+            onOpenRealUndo={openRealUndo}
           />
 
           <DiffWorkbench
@@ -565,6 +640,13 @@ export function App() {
           const root = watchStatus?.workspace_root ?? watchPath;
           void refreshLiveRevisions(root);
         }}
+      />
+
+      {/* Redacted Standalone Interactive HTML Export Modal */}
+      <ExportHtmlModal
+        isOpen={exportModalOpen}
+        session={selectedSummary}
+        onOpenChange={setExportModalOpen}
       />
     </div>
   );

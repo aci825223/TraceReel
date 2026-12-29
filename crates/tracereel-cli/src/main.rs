@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use tracereel_core::adapters::{discover_all_sessions, load_session_by_agent};
 use tracereel_core::causal::build_causal_graph;
+use tracereel_core::export::{RedactionOptions, export_interactive_html_to_file};
 use tracereel_core::snapshot::CasStore;
 use tracereel_core::watcher::run_core_benchmark;
 use tracereel_core::{AgentKind, EventKind};
@@ -50,6 +51,15 @@ enum Commands {
     Bench {
         #[arg(long, default_value_t = 500)]
         iterations: usize,
+    },
+    /// Export a redacted standalone interactive HTML replay report for a session.
+    Export {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long)]
+        output: PathBuf,
     },
 }
 
@@ -277,6 +287,55 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Commands::Export {
+            agent,
+            session_id,
+            output,
+        } => {
+            let kind = match AgentKind::from_str(&agent) {
+                Ok(k) => k,
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let target_id = match session_id {
+                Some(id) => id,
+                None => {
+                    let list = discover_all_sessions(Some(20));
+                    match list.into_iter().find(|s| s.agent == kind) {
+                        Some(s) => s.session_id,
+                        None => {
+                            eprintln!("No sessions found for agent {}", kind.display_name());
+                            std::process::exit(1);
+                        }
+                    }
+                }
+            };
+            match load_session_by_agent(kind, &target_id).and_then(|session| {
+                let graph = build_causal_graph(&session);
+                export_interactive_html_to_file(
+                    &session,
+                    &graph,
+                    &RedactionOptions::default(),
+                    &output,
+                )
+            }) {
+                Ok(res) => {
+                    println!("=== TraceReel Interactive HTML Exported ===");
+                    println!("Output    : {}", res.output_path);
+                    println!("Size      : {} bytes ({} events)", res.bytes_written, res.event_count);
+                    println!(
+                        "Redaction : {} secrets scrubbed | {} home paths masked",
+                        res.redaction.secrets_redacted, res.redaction.paths_masked
+                    );
+                }
+                Err(err) => {
+                    eprintln!("Export failed: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
     }
 }
 

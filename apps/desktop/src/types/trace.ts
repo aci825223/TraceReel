@@ -136,9 +136,30 @@ export interface CausalGraph {
   tool_call_count: number;
 }
 
+export interface FusionSummary {
+  fused_count: number;
+  high_confidence: number;
+  medium_confidence: number;
+  low_confidence: number;
+}
+
 export interface LoadedSessionPayload {
   session: TraceSession;
   causal_graph: CausalGraph;
+  fusion?: FusionSummary;
+  fusion_workspace?: string | null;
+}
+
+export interface RedactionStats {
+  secrets_redacted: number;
+  paths_masked: number;
+}
+
+export interface ExportHtmlResult {
+  output_path: string;
+  bytes_written: number;
+  event_count: number;
+  redaction: RedactionStats;
 }
 
 export type FilePlanStatus =

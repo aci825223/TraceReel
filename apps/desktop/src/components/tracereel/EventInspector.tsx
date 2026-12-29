@@ -31,8 +31,14 @@ interface EventInspectorProps {
   activeIndex: number;
   isPlaying: boolean;
   startMs: number | null;
+  fusionWorkspace?: string | null;
   onSelectIndex: (index: number) => void;
   onOpenSelectiveUndo: (fileHint?: string) => void;
+  onOpenRealUndo?: (target: {
+    workspaceRoot: string;
+    revId: string;
+    relativePath: string;
+  }) => void;
 }
 
 const ROW_HEIGHT = 28;
@@ -79,8 +85,10 @@ export const EventInspector = memo(function EventInspector({
   activeIndex,
   isPlaying,
   startMs,
+  fusionWorkspace,
   onSelectIndex,
   onOpenSelectiveUndo,
+  onOpenRealUndo,
 }: EventInspectorProps) {
   const { locale, t } = useI18n();
   const activeEvent = events[activeIndex] ?? null;
@@ -284,15 +292,28 @@ export const EventInspector = memo(function EventInspector({
 
               {activeEvent.kind.type === "file_delta" && (
                 <ToolbarButton
-                  tone="outline"
+                  tone={activeEvent.id.startsWith("cas-rev:") ? "solid" : "outline"}
                   icon={RiHistoryLine}
-                  onClick={() =>
-                    onOpenSelectiveUndo(
-                      activeEvent.kind.type === "file_delta" ? activeEvent.kind.path : undefined
-                    )
-                  }
+                  onClick={() => {
+                    if (activeEvent.kind.type !== "file_delta") return;
+                    if (
+                      activeEvent.id.startsWith("cas-rev:") &&
+                      fusionWorkspace &&
+                      onOpenRealUndo
+                    ) {
+                      onOpenRealUndo({
+                        workspaceRoot: fusionWorkspace,
+                        revId: activeEvent.id.slice("cas-rev:".length),
+                        relativePath: activeEvent.kind.path,
+                      });
+                    } else {
+                      onOpenSelectiveUndo(activeEvent.kind.path);
+                    }
+                  }}
                 >
-                  {t.selectiveUndoStep}
+                  {activeEvent.id.startsWith("cas-rev:")
+                    ? t.realUndoThisRevision
+                    : t.selectiveUndoStep}
                 </ToolbarButton>
               )}
             </div>

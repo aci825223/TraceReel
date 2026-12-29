@@ -1,5 +1,6 @@
 import type {
   AgentKind,
+  ExportHtmlResult,
   LoadedSessionPayload,
   RevisionWithDiff,
   RollbackPlan,
@@ -119,6 +120,24 @@ export async function planRevisionUndo(
     workspaceRoot,
     revId,
   });
+}
+
+export async function exportSessionHtml(
+  agent: AgentKind,
+  sessionId: string,
+  redactSecrets = true,
+  maskHomePaths = true
+): Promise<ExportHtmlResult> {
+  return tauriInvoke<ExportHtmlResult>("export_session_html", {
+    agent,
+    sessionId,
+    redactSecrets,
+    maskHomePaths,
+  });
+}
+
+export async function openExportedFile(path: string): Promise<void> {
+  return tauriInvoke<void>("open_exported_file", { path });
 }
 
 // Rich fallback preview when opened in plain Vite browser (`pnpm dev`) outside Tauri WebView.
