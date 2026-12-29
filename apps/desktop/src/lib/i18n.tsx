@@ -1,0 +1,365 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import type { AttributionConfidence, EventKind } from "@/types/trace";
+
+export type Locale = "zh" | "en";
+
+const LOCALE_STORAGE_KEY = "tracereel:locale";
+
+const DICTIONARY = {
+  zh: {
+    // Sidebar
+    searchPlaceholder: "搜索会话、工作区、模型...",
+    filterAll: "全部",
+    noSessionsFound: "未找到匹配的会话",
+    noSessionsHint: "尝试切换 Agent 来源或清空搜索关键词。",
+    untitledThread: "（未命名会话）",
+    unscopedWorkspace: "未关联工作区",
+    threadsCount: (shown: number, total: number) => `${shown} / ${total} 条会话`,
+    agentsConnected: (n: number) => `已接入 ${n} 家 Agent`,
+    refreshSessions: "刷新本地会话",
+    switchLanguage: "切换中英文 (中 / EN)",
+    langButtonLabel: "中",
+
+    // Top Header
+    selectSessionPrompt: "请选择一条 Agent 会话",
+    causalEdges: (n: number) => `${n} 条因果边`,
+    toolsCount: (n: number) => `${n} 次工具`,
+    errorsCount: (n: number) => `${n} 个报错`,
+    filesCount: (n: number) => `${n} 个文件`,
+    tokensLabel: (v: string) => `${v} tokens`,
+    selectiveUndo: "选择性回滚",
+
+    // Transport bar
+    prevEvent: "上一事件",
+    nextEvent: "下一事件",
+    play: "播放",
+    pause: "暂停",
+    nextError: "下一报错",
+    nextFileEdit: "下一改动",
+    frameCounter: (cur: number, total: number) => `帧 ${cur} / ${total}`,
+    noEvents: "暂无事件",
+    zoomOut: "缩小时间轴",
+    zoomIn: "放大时间轴",
+    loadingTimeline: "正在加载因果时间轴并构建归因 DAG…",
+    loadFailed: (err: string) => `加载会话失败：${err}`,
+
+    // Canvas Timeline
+    timelineHeader: "时间轴",
+    trackNarrative: "叙事与思考",
+    trackTools: "工具与 Token",
+    trackFiles: "工作区文件",
+
+    // Event Inspector
+    stepLabel: (seq: number) => `步骤 #${seq}`,
+    selectiveUndoStep: "选择性撤回此步",
+    causedBy: (seq: number) => `触发源 #${seq}`,
+    triggered: (seq: number) => `引发 #${seq}`,
+    selectSessionInspector: "选择一条会话以检视因果事件流。",
+    causalEventStream: "因果事件流",
+    showingRange: (start: number, end: number) => `显示 #${start}–#${end}`,
+    reasoningTrace: "推理思考过程",
+    encryptedReasoning: "（加密推理内容）",
+    exitCode: (code: number) => `退出码 ${code}`,
+    tokenTotal: "总计",
+    tokenIn: "输入",
+    tokenOut: "输出",
+    tokenThink: "思考",
+    tokenCache: "缓存命中",
+
+    // Diff Workbench
+    diffDefaultTitle: "工作区 Diff 与文件脉冲",
+    selectiveUndoDryRun: "选择性回滚预演",
+    filesStripLabel: "变更文件",
+    truncatedDiffLines: (n: number) => `已折叠剩余 ${n} 行 Diff 以保持 120fps 拖动流畅度。`,
+    noInlineDiffTitle: "该历史日志未内嵌行级 Diff",
+    noPatchTextTitle: "该文件变更节点无内嵌补丁文本",
+    noInlineDiffHint:
+      "T3 Code 原生 file_change 节点自带完整代码 Diff。对于 Codex / OpenCode / Antigravity / Claude Code 会话，可开启 TraceReel CAS 实时快照，或直接体验下方真实的反向三方合并引擎。",
+    testMergeEngineBtn: "体验真实反向三方合并引擎",
+
+    // Selective Undo Modal
+    modalTitle: "选择性单步回滚 — 反向三方合并预演",
+    modalDesc:
+      "通过 tracereel-core 在隔离 CAS 事务中计算 merge(base=第7步后, ours=当前工作区, theirs=第7步前)。",
+    scenarioClean: "无冲突局部回滚（保留第 8–12 步）",
+    scenarioConflict: "重叠行冲突安全拦截",
+    rerunEngine: "重新运行引擎",
+    runningMerge: "正在运行 Rust 反向三方合并与 BLAKE3 哈希校验…",
+    statusConflictBlocked: "冲突已拦截",
+    statusCleanMerge: "可安全三方合并",
+    conflictMarkersTitle: "冲突标记预览（已禁止自动写入）",
+    dryRunPatchTitle: "预演补丁（当前状态 → 局部回滚后）",
+    restoredUndoOfUndoTitle: "一键撤销回滚后（无损恢复）",
+    resultingFileTitle: "回滚后的工作区文件内容",
+    chipCommitted: "事务已提交",
+    chipRestored: "已无损恢复",
+    proofToctou: "TOCTOU BLAKE3 并发哈希校验通过",
+    proofCasBackup: "回滚前 CAS 影子快照已落盘",
+    proofUndoOfUndo: "一键撤销回滚（Undo-of-Undo）已验证",
+    close: "关闭",
+    applySelectiveUndo: "执行局部回滚（沙箱）",
+    undoThisRollback: "一键撤销本次回滚",
+    semanticWarningFallback:
+      "反向三方合并可自动保留后续非重叠文本改动，但后续代码仍可能引用被撤回步骤中定义的符号；回滚后建议运行测试或类型检查。",
+    conflictWarningFallback:
+      "该步骤之后存在重叠行修改，请先人工确认冲突块后再执行回滚。",
+
+    // Relative time
+    relSec: (n: number) => `${n}秒前`,
+    relMin: (n: number) => `${n}分钟前`,
+    relHr: (n: number) => `${n}小时前`,
+    relDay: (n: number) => `${n}天前`,
+    relMo: (n: number) => `${n}个月前`,
+  },
+  en: {
+    // Sidebar
+    searchPlaceholder: "Filter threads, workspace, model...",
+    filterAll: "All",
+    noSessionsFound: "No sessions found",
+    noSessionsHint: "Try switching agent source or clearing search.",
+    untitledThread: "(untitled thread)",
+    unscopedWorkspace: "Unscoped",
+    threadsCount: (shown: number, total: number) => `${shown} / ${total} threads`,
+    agentsConnected: (n: number) => `${n} agents connected`,
+    refreshSessions: "Refresh local sessions",
+    switchLanguage: "Switch language (中 / EN)",
+    langButtonLabel: "EN",
+
+    // Top Header
+    selectSessionPrompt: "Select an Agent Session",
+    causalEdges: (n: number) => `${n} causal edges`,
+    toolsCount: (n: number) => `${n} tools`,
+    errorsCount: (n: number) => `${n} errors`,
+    filesCount: (n: number) => `${n} files`,
+    tokensLabel: (v: string) => `${v} tokens`,
+    selectiveUndo: "Selective Undo",
+
+    // Transport bar
+    prevEvent: "Previous event",
+    nextEvent: "Next event",
+    play: "Play",
+    pause: "Pause",
+    nextError: "Next Error",
+    nextFileEdit: "Next File Edit",
+    frameCounter: (cur: number, total: number) => `Frame ${cur} / ${total}`,
+    noEvents: "No events",
+    zoomOut: "Zoom out timeline",
+    zoomIn: "Zoom in timeline",
+    loadingTimeline: "Loading causal timeline & building attribution DAG…",
+    loadFailed: (err: string) => `Failed to load session: ${err}`,
+
+    // Canvas Timeline
+    timelineHeader: "TIMELINE",
+    trackNarrative: "Narrative & Think",
+    trackTools: "Tools & Tokens",
+    trackFiles: "Workspace Files",
+
+    // Event Inspector
+    stepLabel: (seq: number) => `Step #${seq}`,
+    selectiveUndoStep: "Selective Undo Step",
+    causedBy: (seq: number) => `Caused by #${seq}`,
+    triggered: (seq: number) => `Triggered #${seq}`,
+    selectSessionInspector: "Select a session to inspect its causal event stream.",
+    causalEventStream: "Causal Event Stream",
+    showingRange: (start: number, end: number) => `Showing #${start}–#${end}`,
+    reasoningTrace: "Reasoning trace",
+    encryptedReasoning: "(encrypted reasoning)",
+    exitCode: (code: number) => `exit ${code}`,
+    tokenTotal: "Total",
+    tokenIn: "In",
+    tokenOut: "Out",
+    tokenThink: "Think",
+    tokenCache: "Cache",
+
+    // Diff Workbench
+    diffDefaultTitle: "Workspace Diff & File Pulses",
+    selectiveUndoDryRun: "Selective Undo Dry-Run",
+    filesStripLabel: "Files",
+    truncatedDiffLines: (n: number) =>
+      `Truncated ${n} additional diff lines to maintain 120fps scrubbing budget.`,
+    noInlineDiffTitle: "No inline file diffs in this historical log",
+    noPatchTextTitle: "File delta has no embedded patch text",
+    noInlineDiffHint:
+      "T3 Code native file_change steps include full diffs immediately. For passive Codex, OpenCode, Antigravity, or Claude Code sessions, attach TraceReel CAS Watcher or try the live Selective Undo engine below.",
+    testMergeEngineBtn: "Test Real Reverse 3-Way Merge Engine",
+
+    // Selective Undo Modal
+    modalTitle: "Selective Step Undo — Reverse 3-Way Merge Dry-Run",
+    modalDesc:
+      "Computes merge(base=After Step 7, ours=Current Workspace, theirs=Before Step 7) via tracereel-core in an isolated CAS transaction.",
+    scenarioClean: "Clean Selective Undo (Keep Steps 8–12)",
+    scenarioConflict: "Overlapping Conflict Guard",
+    rerunEngine: "Re-run Engine",
+    runningMerge: "Running Rust reverse 3-way merge & BLAKE3 verification…",
+    statusConflictBlocked: "CONFLICT BLOCKED",
+    statusCleanMerge: "CLEAN 3-WAY MERGE",
+    conflictMarkersTitle: "Conflict Markers (Apply Blocked)",
+    dryRunPatchTitle: "Dry-Run Patch (Current → Selective Undo)",
+    restoredUndoOfUndoTitle: "Restored After Undo-of-Undo",
+    resultingFileTitle: "Resulting Workspace File",
+    chipCommitted: "Committed",
+    chipRestored: "Restored Losslessly",
+    proofToctou: "TOCTOU BLAKE3 hash verified",
+    proofCasBackup: "CAS pre-rollback backup persisted",
+    proofUndoOfUndo: "One-click Undo-of-Undo verified",
+    close: "Close",
+    applySelectiveUndo: "Apply Selective Undo (Sandbox)",
+    undoThisRollback: "Undo This Rollback",
+    semanticWarningFallback:
+      "Reverse 3-way merge preserves non-overlapping text edits, but later code may still reference symbols introduced in the undone step. Run tests or typecheck after rollback.",
+    conflictWarningFallback:
+      "Overlapping edits occurred after this step; resolve conflict hunks before applying.",
+
+    // Relative time
+    relSec: (n: number) => `${n}s`,
+    relMin: (n: number) => `${n}m`,
+    relHr: (n: number) => `${n}h`,
+    relDay: (n: number) => `${n}d`,
+    relMo: (n: number) => `${n}mo`,
+  },
+} as const;
+
+export type I18nStrings = (typeof DICTIONARY)[Locale];
+
+interface I18nContextValue {
+  locale: Locale;
+  setLocale: (next: Locale) => void;
+  toggleLocale: () => void;
+  t: I18nStrings;
+}
+
+const I18nContext = createContext<I18nContextValue | null>(null);
+
+function detectInitialLocale(): Locale {
+  if (typeof window === "undefined") return "zh";
+  const saved = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+  if (saved === "zh" || saved === "en") return saved;
+  return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [locale, setLocaleState] = useState<Locale>(detectInitialLocale);
+
+  const setLocale = (next: Locale) => {
+    setLocaleState(next);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
+      document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
+    }
+  };
+
+  useEffect(() => {
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+  }, [locale]);
+
+  const toggleLocale = () => setLocale(locale === "zh" ? "en" : "zh");
+
+  return (
+    <I18nContext.Provider value={{ locale, setLocale, toggleLocale, t: DICTIONARY[locale] }}>
+      {children}
+    </I18nContext.Provider>
+  );
+}
+
+export function useI18n(): I18nContextValue {
+  const ctx = useContext(I18nContext);
+  if (!ctx) throw new Error("useI18n must be used inside <I18nProvider>");
+  return ctx;
+}
+
+export function localizedConfidenceLabel(
+  confidence: AttributionConfidence,
+  locale: Locale
+): string {
+  if (locale === "zh") {
+    switch (confidence) {
+      case "high":
+        return "高可信";
+      case "medium":
+        return "中可信";
+      case "low":
+        return "低可信 / 存疑";
+    }
+  }
+  switch (confidence) {
+    case "high":
+      return "High confidence";
+    case "medium":
+      return "Medium confidence";
+    case "low":
+      return "Ambiguous / Low";
+  }
+}
+
+export function localizedEventBadge(kind: EventKind, locale: Locale): string {
+  if (locale === "zh") {
+    switch (kind.type) {
+      case "session_meta":
+        return "元数据";
+      case "user_prompt":
+        return "提示词";
+      case "assistant_message":
+        return "回复";
+      case "reasoning":
+        return "思考";
+      case "tool_call":
+        return "工具";
+      case "tool_result":
+        return kind.is_error ? "工具报错" : "结果";
+      case "command_execution":
+        return kind.exit_code && kind.exit_code !== 0 ? "命令报错" : "终端";
+      case "file_delta":
+        return "文件";
+      case "token_usage":
+        return "Token";
+      case "checkpoint":
+        return "检查点";
+      case "subagent_spawn":
+        return "子代理";
+      case "error":
+        return "报错";
+    }
+  }
+  switch (kind.type) {
+    case "session_meta":
+      return "META";
+    case "user_prompt":
+      return "PROMPT";
+    case "assistant_message":
+      return "REPLY";
+    case "reasoning":
+      return "THINK";
+    case "tool_call":
+      return "TOOL";
+    case "tool_result":
+      return kind.is_error ? "TOOL ERR" : "RESULT";
+    case "command_execution":
+      return kind.exit_code && kind.exit_code !== 0 ? "CMD ERR" : "SHELL";
+    case "file_delta":
+      return "FILE";
+    case "token_usage":
+      return "TOKENS";
+    case "checkpoint":
+      return "CKPT";
+    case "subagent_spawn":
+      return "SUBAGENT";
+    case "error":
+      return "ERROR";
+  }
+}
+
+export function localizedFileChangeKind(changeKind: string, locale: Locale): string {
+  if (locale === "zh") {
+    switch (changeKind) {
+      case "created":
+        return "新增";
+      case "modified":
+        return "修改";
+      case "deleted":
+        return "删除";
+      case "renamed":
+        return "重命名";
+    }
+  }
+  return changeKind;
+}
