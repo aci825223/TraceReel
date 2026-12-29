@@ -487,6 +487,63 @@ pub fn plan_revision_selective_undo(
     )
 }
 
+/// Build a multi-file atomic Selective Step Undo plan from a batch of revision IDs (e.g. an entire Turn).
+/// If the same file appears multiple times in the batch, collapses chronologically from earliest `before`
+/// to latest `after` so the entire batch undoes cleanly as one atomic step.
+pub fn plan_multi_revision_selective_undo(
+    cas: &CasStore,
+    index: &TraceIndex,
+    rev_ids: &[String],
+) -> Result<RollbackPlan> {
+    let mut revs = Vec::with_capacity(rev_ids.len());
+    for id in rev_ids {
+        let rev = index
+            .get_revision(id)?
+            .ok_or_else(|| TraceReelError::SessionNotFound {
+                agent: "fs_watcher".to_string(),
+                session_id: id.clone(),
+            })?;
+        revs.push(rev);
+    }
+    if revs.is_empty() {
+        return Err(TraceReelError::SessionNotFound {
+            agent: "fs_watcher".to_string(),
+            session_id: "<empty-batch>".to_string(),
+        });
+    }
+    revs.sort_by_key(|r| r.timestamp_ms);
+    let workspace_root = revs[0].workspace_root.clone();
+
+    let mut per_file: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+    for rev in &revs {
+        per_file
+            .entry(rev.relative_path.clone())
+            .and_modify(|entry| {
+                entry.1 = rev.after_hash.clone();
+            })
+            .or_insert_with(|| (rev.before_hash.clone(), rev.after_hash.clone()));
+    }
+
+    let mut changes = Vec::with_capacity(per_file.len());
+    for (rel, (before_h, after_h)) in per_file {
+        let before_step_content = match before_h {
+            Some(h) => Some(cas.get_utf8(&h)?),
+            None => None,
+        };
+        let after_step_content = match after_h {
+            Some(h) => Some(cas.get_utf8(&h)?),
+            None => None,
+        };
+        changes.push(StepFileChange {
+            relative_path: rel,
+            before_step_content,
+            after_step_content,
+        });
+    }
+
+    plan_selective_undo(&workspace_root, format!("batch-{}", rev_ids.len()), &changes)
+}
+
 /// Thread-safe manager holding at most one active `WorkspaceWatcher` per desktop app instance.
 #[derive(Default)]
 pub struct WatcherManager {

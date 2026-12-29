@@ -1,6 +1,7 @@
 use crate::error::{Result, TraceReelError};
 use crate::snapshot::CasStore;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,25 @@ pub enum FilePlanStatus {
     NoOp,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HunkChoice {
+    /// Keep current workspace lines (preserve later edits).
+    KeepOurs,
+    /// Take pre-step lines (revert this hunk to before target step).
+    TakeTheirs,
+    /// Keep both blocks concatenated.
+    KeepBoth,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConflictHunk {
+    pub hunk_id: String,
+    pub start_line: usize,
+    pub ours_text: String,
+    pub theirs_text: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlannedFileRollback {
     pub relative_path: String,
@@ -43,6 +63,8 @@ pub struct PlannedFileRollback {
     /// Preview unified diff from current workspace -> proposed state.
     pub preview_diff: Option<String>,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub conflict_hunks: Vec<ConflictHunk>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +139,7 @@ pub fn plan_selective_undo(
                         proposed_content: Some(c.clone()),
                         preview_diff: None,
                         warning: None,
+                        conflict_hunks: Vec::new(),
                     }
                 } else {
                     match diffy::merge(b, c, a) {
@@ -129,10 +152,13 @@ pub fn plan_selective_undo(
                                 proposed_content: Some(merged),
                                 preview_diff: Some(preview),
                                 warning: None,
+                                conflict_hunks: Vec::new(),
                             }
                         }
                         Err(conflicted) => {
                             conflict_count += 1;
+                            let conflict_hunks =
+                                parse_conflict_hunks(&ch.relative_path, &conflicted);
                             PlannedFileRollback {
                                 relative_path: ch.relative_path.clone(),
                                 status: FilePlanStatus::Conflict,
@@ -143,6 +169,7 @@ pub fn plan_selective_undo(
                                     "Overlapping edits occurred after this step; resolve conflict hunks before applying."
                                         .to_string(),
                                 ),
+                                conflict_hunks,
                             }
                         }
                     }
@@ -158,6 +185,7 @@ pub fn plan_selective_undo(
                         proposed_content: None,
                         preview_diff: Some(diffy::create_patch(c, "").to_string()),
                         warning: None,
+                        conflict_hunks: Vec::new(),
                     }
                 } else {
                     conflict_count += 1;
@@ -171,6 +199,7 @@ pub fn plan_selective_undo(
                             "File created in this step was modified by later steps; refusing automatic deletion."
                                 .to_string(),
                         ),
+                        conflict_hunks: Vec::new(),
                     }
                 }
             }
@@ -182,6 +211,7 @@ pub fn plan_selective_undo(
                 proposed_content: Some(a.clone()),
                 preview_diff: Some(diffy::create_patch("", a).to_string()),
                 warning: None,
+                conflict_hunks: Vec::new(),
             },
             // Step deleted file, later step recreated it -> conflict.
             (Some(a), None, Some(c)) => {
@@ -193,6 +223,7 @@ pub fn plan_selective_undo(
                         proposed_content: Some(c.clone()),
                         preview_diff: None,
                         warning: None,
+                        conflict_hunks: Vec::new(),
                     }
                 } else {
                     conflict_count += 1;
@@ -206,6 +237,7 @@ pub fn plan_selective_undo(
                             "File deleted in this step was recreated with different content later."
                                 .to_string(),
                         ),
+                        conflict_hunks: Vec::new(),
                     }
                 }
             }
@@ -217,6 +249,7 @@ pub fn plan_selective_undo(
                 proposed_content: None,
                 preview_diff: None,
                 warning: None,
+                conflict_hunks: Vec::new(),
             },
             (Some(_), Some(_), None) => {
                 conflict_count += 1;
@@ -227,6 +260,7 @@ pub fn plan_selective_undo(
                     proposed_content: None,
                     preview_diff: None,
                     warning: Some("Target file was deleted after this step.".to_string()),
+                    conflict_hunks: Vec::new(),
                 }
             }
             (None, None, _) => PlannedFileRollback {
@@ -236,6 +270,7 @@ pub fn plan_selective_undo(
                 proposed_content: current_text,
                 preview_diff: None,
                 warning: None,
+                conflict_hunks: Vec::new(),
             },
         };
 
@@ -252,6 +287,132 @@ pub fn plan_selective_undo(
             "Reverse 3-way merge preserves non-overlapping text edits, but later code may still reference symbols introduced in the undone step. Run tests or typecheck after rollback."
                 .to_string(),
     })
+}
+
+/// Parse standard `<<<<<<<` / `=======` / `>>>>>>>` conflict markers into structured hunks.
+pub fn parse_conflict_hunks(relative_path: &str, conflicted: &str) -> Vec<ConflictHunk> {
+    let mut hunks = Vec::new();
+    let lines: Vec<&str> = conflicted.lines().collect();
+    let mut i = 0usize;
+    let mut idx = 0usize;
+
+    while i < lines.len() {
+        if lines[i].starts_with("<<<<<<<") {
+            let start_line = i + 1;
+            i += 1;
+            let mut ours = Vec::new();
+            let mut theirs = Vec::new();
+            let mut in_theirs = false;
+
+            while i < lines.len() && !lines[i].starts_with(">>>>>>>") {
+                if lines[i].starts_with("=======") {
+                    in_theirs = true;
+                } else if !in_theirs {
+                    ours.push(lines[i]);
+                } else {
+                    theirs.push(lines[i]);
+                }
+                i += 1;
+            }
+            hunks.push(ConflictHunk {
+                hunk_id: format!("{relative_path}::hunk-{idx}"),
+                start_line,
+                ours_text: ours.join("\n"),
+                theirs_text: theirs.join("\n"),
+            });
+            idx += 1;
+        }
+        i += 1;
+    }
+
+    hunks
+}
+
+/// Apply per-hunk user resolutions (`KeepOurs` / `TakeTheirs` / `KeepBoth`) to a conflicted
+/// `RollbackPlan`, producing a clean conflict-free plan ready for transactional apply.
+pub fn resolve_plan_conflicts(
+    plan: &RollbackPlan,
+    choices: &HashMap<String, HunkChoice>,
+) -> RollbackPlan {
+    let mut resolved = plan.clone();
+    let mut remaining_conflicts = 0usize;
+
+    for file in &mut resolved.files {
+        if file.status != FilePlanStatus::Conflict || file.conflict_hunks.is_empty() {
+            if file.status == FilePlanStatus::Conflict {
+                remaining_conflicts += 1;
+            }
+            continue;
+        }
+        let Some(raw) = file.proposed_content.clone() else {
+            remaining_conflicts += 1;
+            continue;
+        };
+
+        let lines: Vec<&str> = raw.lines().collect();
+        let mut out_lines: Vec<String> = Vec::with_capacity(lines.len());
+        let mut i = 0usize;
+        let mut idx = 0usize;
+        let mut all_resolved = true;
+
+        while i < lines.len() {
+            if lines[i].starts_with("<<<<<<<") {
+                let hunk_id = format!("{}::hunk-{idx}", file.relative_path);
+                i += 1;
+                let mut ours = Vec::new();
+                let mut theirs = Vec::new();
+                let mut in_theirs = false;
+                while i < lines.len() && !lines[i].starts_with(">>>>>>>") {
+                    if lines[i].starts_with("=======") {
+                        in_theirs = true;
+                    } else if !in_theirs {
+                        ours.push(lines[i].to_string());
+                    } else {
+                        theirs.push(lines[i].to_string());
+                    }
+                    i += 1;
+                }
+                match choices.get(&hunk_id) {
+                    Some(HunkChoice::KeepOurs) => out_lines.extend(ours),
+                    Some(HunkChoice::TakeTheirs) => out_lines.extend(theirs),
+                    Some(HunkChoice::KeepBoth) => {
+                        out_lines.extend(ours);
+                        out_lines.extend(theirs);
+                    }
+                    None => {
+                        all_resolved = false;
+                        out_lines.push("<<<<<<< ours".to_string());
+                        out_lines.extend(ours);
+                        out_lines.push("=======".to_string());
+                        out_lines.extend(theirs);
+                        out_lines.push(">>>>>>> theirs".to_string());
+                    }
+                }
+                idx += 1;
+            } else {
+                out_lines.push(lines[i].to_string());
+            }
+            i += 1;
+        }
+
+        let mut final_text = out_lines.join("\n");
+        if raw.ends_with('\n') && !final_text.ends_with('\n') {
+            final_text.push('\n');
+        }
+
+        if all_resolved {
+            file.status = FilePlanStatus::CleanMerge;
+            file.proposed_content = Some(final_text);
+            file.warning = None;
+            file.conflict_hunks.clear();
+        } else {
+            file.proposed_content = Some(final_text);
+            remaining_conflicts += 1;
+        }
+    }
+
+    resolved.conflict_count = remaining_conflicts;
+    resolved
 }
 
 /// Phase 2: Transactional Applier with TOCTOU hash check, pre-rollback CAS backup, and atomic writes.
@@ -500,10 +661,26 @@ mod tests {
 
         assert_eq!(plan.conflict_count, 1);
         assert_eq!(plan.files[0].status, FilePlanStatus::Conflict);
+        assert_eq!(plan.files[0].conflict_hunks.len(), 1);
         assert!(matches!(
             apply_rollback_plan(&cas, &plan),
             Err(TraceReelError::UnresolvedConflicts { count: 1 })
         ));
+
+        // Interactive per-hunk resolution: choose TakeTheirs (revert to before Step 7)
+        let mut choices = HashMap::new();
+        choices.insert(
+            plan.files[0].conflict_hunks[0].hunk_id.clone(),
+            HunkChoice::TakeTheirs,
+        );
+        let resolved = resolve_plan_conflicts(&plan, &choices);
+        assert_eq!(resolved.conflict_count, 0);
+        assert_eq!(resolved.files[0].status, FilePlanStatus::CleanMerge);
+
+        let tx = apply_rollback_plan(&cas, &resolved).unwrap();
+        assert_eq!(fs::read_to_string(ws.join("f.txt")).unwrap(), a);
+        undo_rollback(&cas, &tx.tx_id).unwrap();
+        assert_eq!(fs::read_to_string(ws.join("f.txt")).unwrap(), c);
     }
 
     #[test]

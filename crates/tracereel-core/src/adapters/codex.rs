@@ -1,3 +1,4 @@
+use crate::adapters::patch_synth::synthesize_file_deltas_from_tool;
 use crate::adapters::{AgentAdapter, parse_rfc3339_ms};
 use crate::error::{Result, TraceReelError};
 use crate::model::{
@@ -312,28 +313,44 @@ impl CodexAdapter {
                                 .or_else(|| payload.get("input"))
                                 .and_then(Value::as_str)
                                 .unwrap_or_default();
-                            let target_paths = serde_json::from_str::<Value>(raw_args)
-                                .map(|parsed| extract_paths_from_json(&parsed))
+                            let parsed_val = serde_json::from_str::<Value>(raw_args).ok();
+                            let target_paths = parsed_val
+                                .as_ref()
+                                .map(extract_paths_from_json)
                                 .unwrap_or_default();
                             seq += 1;
+                            let ev_id = payload
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .map(String::from)
+                                .unwrap_or_else(|| format!("codex-{seq}"));
                             events.push(TraceEvent {
-                                id: payload
-                                    .get("id")
-                                    .and_then(Value::as_str)
-                                    .map(String::from)
-                                    .unwrap_or_else(|| format!("codex-{seq}")),
+                                id: ev_id.clone(),
                                 seq,
                                 timestamp_ms: ts_ms,
-                                turn_id,
+                                turn_id: turn_id.clone(),
                                 parent_event_id: None,
-                                call_id,
+                                call_id: call_id.clone(),
                                 confidence: AttributionConfidence::High,
                                 kind: EventKind::ToolCall {
-                                    tool_name: name,
+                                    tool_name: name.clone(),
                                     arguments_preview: truncate_preview(raw_args, 300),
                                     target_paths,
                                 },
                             });
+                            for mut delta_ev in synthesize_file_deltas_from_tool(
+                                &ev_id,
+                                ts_ms,
+                                turn_id,
+                                call_id,
+                                &name,
+                                raw_args,
+                                parsed_val.as_ref(),
+                            ) {
+                                seq += 1;
+                                delta_ev.seq = seq;
+                                events.push(delta_ev);
+                            }
                         }
                         "function_call_output" | "custom_tool_call_output" if !summary_only => {
                             let call_id = payload

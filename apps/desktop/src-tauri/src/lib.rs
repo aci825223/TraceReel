@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::State;
@@ -10,14 +11,15 @@ use tracereel_core::export::{
     ExportHtmlResult, RedactionOptions, export_interactive_html_to_file,
 };
 use tracereel_core::rollback::{
-    RollbackPlan, RollbackTransaction, StepFileChange, apply_rollback_plan, plan_selective_undo,
-    undo_rollback,
+    HunkChoice, RollbackPlan, RollbackTransaction, StepFileChange, apply_rollback_plan,
+    plan_selective_undo, resolve_plan_conflicts, undo_rollback,
 };
 use tracereel_core::snapshot::CasStore;
 use tracereel_core::storage::TraceIndex;
 use tracereel_core::watcher::{
     BenchmarkReport, RevisionWithDiff, WatcherManager, WatcherStatus, compute_revision_diff,
-    normalize_ws_key, plan_revision_selective_undo, run_core_benchmark,
+    normalize_ws_key, plan_multi_revision_selective_undo, plan_revision_selective_undo,
+    run_core_benchmark,
 };
 use tracereel_core::{AgentKind, TraceSession, TraceSessionSummary};
 
@@ -270,11 +272,47 @@ fn list_captured_revisions(
 }
 
 #[tauri::command]
+fn pick_workspace_folder(initial_dir: Option<String>) -> Option<String> {
+    let mut dialog = rfd::FileDialog::new().set_title("Select Project Workspace for TraceReel");
+    if let Some(dir) = initial_dir.filter(|s| !s.trim().is_empty()) {
+        let p = Path::new(&dir);
+        if p.exists() && p.is_dir() {
+            dialog = dialog.set_directory(p);
+        }
+    }
+    dialog
+        .pick_folder()
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn plan_revision_undo(workspace_root: String, rev_id: String) -> Result<RollbackPlan, String> {
     let store_dir = resolve_cas_dir(workspace_root.trim());
     let cas = CasStore::open(&store_dir).map_err(|e| e.to_string())?;
     let index = TraceIndex::open(&store_dir).map_err(|e| e.to_string())?;
     plan_revision_selective_undo(&cas, &index, &rev_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn plan_multi_revision_undo(
+    workspace_root: String,
+    rev_ids: Vec<String>,
+) -> Result<RollbackPlan, String> {
+    let store_dir = resolve_cas_dir(workspace_root.trim());
+    let cas = CasStore::open(&store_dir).map_err(|e| e.to_string())?;
+    let index = TraceIndex::open(&store_dir).map_err(|e| e.to_string())?;
+    plan_multi_revision_selective_undo(&cas, &index, &rev_ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn resolve_and_apply_rollback(
+    plan: RollbackPlan,
+    choices: HashMap<String, HunkChoice>,
+) -> Result<RollbackTransaction, String> {
+    let resolved = resolve_plan_conflicts(&plan, &choices);
+    let cas =
+        CasStore::open(resolve_cas_dir(&resolved.workspace_root)).map_err(|e| e.to_string())?;
+    apply_rollback_plan(&cas, &resolved).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -495,11 +533,14 @@ pub fn run() {
             load_session,
             export_session_html,
             open_exported_file,
+            pick_workspace_folder,
             start_workspace_watch,
             stop_workspace_watch,
             get_watch_status,
             list_captured_revisions,
             plan_revision_undo,
+            plan_multi_revision_undo,
+            resolve_and_apply_rollback,
             plan_rollback,
             apply_rollback,
             revert_rollback,

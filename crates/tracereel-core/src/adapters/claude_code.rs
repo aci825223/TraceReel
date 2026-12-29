@@ -1,3 +1,4 @@
+use crate::adapters::patch_synth::synthesize_file_deltas_from_tool;
 use crate::adapters::{AgentAdapter, parse_rfc3339_ms};
 use crate::error::{Result, TraceReelError};
 use crate::model::{
@@ -334,20 +335,21 @@ impl ClaudeCodeAdapter {
                                             blk.get("id").and_then(Value::as_str).map(String::from);
                                         let input = blk.get("input").unwrap_or(&Value::Null);
                                         let target_paths = extract_paths_from_json(input);
+                                        let ev_id = format!(
+                                            "{}-tool-{idx}",
+                                            uuid.as_deref().unwrap_or("cc")
+                                        );
                                         seq += 1;
                                         events.push(TraceEvent {
-                                            id: format!(
-                                                "{}-tool-{idx}",
-                                                uuid.as_deref().unwrap_or("cc")
-                                            ),
+                                            id: ev_id.clone(),
                                             seq,
                                             timestamp_ms: ts_ms,
                                             turn_id: None,
                                             parent_event_id: parent_uuid.clone(),
-                                            call_id: cid,
+                                            call_id: cid.clone(),
                                             confidence: AttributionConfidence::High,
                                             kind: EventKind::ToolCall {
-                                                tool_name: name,
+                                                tool_name: name.clone(),
                                                 arguments_preview: truncate_preview(
                                                     &input.to_string(),
                                                     300,
@@ -355,6 +357,19 @@ impl ClaudeCodeAdapter {
                                                 target_paths,
                                             },
                                         });
+                                        for mut delta_ev in synthesize_file_deltas_from_tool(
+                                            &ev_id,
+                                            ts_ms,
+                                            None,
+                                            cid,
+                                            &name,
+                                            "",
+                                            Some(input),
+                                        ) {
+                                            seq += 1;
+                                            delta_ev.seq = seq;
+                                            events.push(delta_ev);
+                                        }
                                     }
                                     _ => {}
                                 }

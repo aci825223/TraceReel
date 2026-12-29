@@ -2,6 +2,7 @@ pub mod antigravity;
 pub mod claude_code;
 pub mod codex;
 pub mod opencode;
+pub mod patch_synth;
 pub mod t3code;
 
 use crate::error::Result;

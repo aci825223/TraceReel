@@ -1,3 +1,4 @@
+use crate::adapters::patch_synth::synthesize_file_deltas_from_tool;
 use crate::adapters::{AgentAdapter, open_sqlite_readonly};
 use crate::error::{Result, TraceReelError};
 use crate::model::{
@@ -288,9 +289,10 @@ impl AgentAdapter for OpenCodeAdapter {
                         let target_paths = extract_paths_from_json(input_val);
                         let args_preview = truncate_preview(&input_val.to_string(), 300);
 
+                        let call_ev_id = format!("oc-tool-call-{msg_id}-{ordinal}");
                         seq += 1;
                         events.push(TraceEvent {
-                            id: format!("oc-tool-call-{msg_id}-{ordinal}"),
+                            id: call_ev_id.clone(),
                             seq,
                             timestamp_ms: ts_created,
                             turn_id: Some(msg_id.clone()),
@@ -303,6 +305,19 @@ impl AgentAdapter for OpenCodeAdapter {
                                 target_paths,
                             },
                         });
+                        for mut delta_ev in synthesize_file_deltas_from_tool(
+                            &call_ev_id,
+                            ts_created,
+                            Some(msg_id.clone()),
+                            cid.clone(),
+                            &name,
+                            "",
+                            Some(input_val),
+                        ) {
+                            seq += 1;
+                            delta_ev.seq = seq;
+                            events.push(delta_ev);
+                        }
 
                         let status = parsed
                             .pointer("/state/status")

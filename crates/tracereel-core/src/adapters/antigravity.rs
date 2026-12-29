@@ -1,3 +1,4 @@
+use crate::adapters::patch_synth::synthesize_file_deltas_from_tool;
 use crate::adapters::{AgentAdapter, open_sqlite_readonly, parse_rfc3339_ms};
 use crate::error::{Result, TraceReelError};
 use crate::model::{
@@ -328,38 +329,55 @@ impl AgentAdapter for AntigravityAdapter {
                                 },
                             });
 
-                            // Emit a FileDelta pulse for write/edit tools so Track 3 lights up cleanly
-                            let is_file_write = matches!(
-                                name.as_str(),
-                                "write_file"
-                                    | "write_to_file"
-                                    | "edit_file"
-                                    | "replace_file_content"
-                                    | "multi_replace_file_content"
+                            let synth = synthesize_file_deltas_from_tool(
+                                &call_id,
+                                ts_ms,
+                                Some(format!("step-{step_idx}")),
+                                Some(call_id.clone()),
+                                &name,
+                                "",
+                                Some(args_val),
                             );
-                            if is_file_write {
-                                if let Some(path) = target_paths.first() {
+                            if !synth.is_empty() {
+                                for mut delta_ev in synth {
                                     seq += 1;
-                                    events.push(TraceEvent {
-                                        id: format!("agy-{step_idx}-file-{cidx}"),
-                                        seq,
-                                        timestamp_ms: ts_ms,
-                                        turn_id: Some(format!("step-{step_idx}")),
-                                        parent_event_id: Some(call_id.clone()),
-                                        call_id: Some(call_id),
-                                        confidence: AttributionConfidence::High,
-                                        kind: EventKind::FileDelta {
-                                            path: path.clone(),
-                                            change_kind: if name.starts_with("write") {
-                                                FileChangeKind::Created
-                                            } else {
-                                                FileChangeKind::Modified
+                                    delta_ev.seq = seq;
+                                    events.push(delta_ev);
+                                }
+                            } else {
+                                // Fallback file pulse when args only carry a path without diff body
+                                let is_file_write = matches!(
+                                    name.as_str(),
+                                    "write_file"
+                                        | "write_to_file"
+                                        | "edit_file"
+                                        | "replace_file_content"
+                                        | "multi_replace_file_content"
+                                );
+                                if is_file_write {
+                                    if let Some(path) = target_paths.first() {
+                                        seq += 1;
+                                        events.push(TraceEvent {
+                                            id: format!("agy-{step_idx}-file-{cidx}"),
+                                            seq,
+                                            timestamp_ms: ts_ms,
+                                            turn_id: Some(format!("step-{step_idx}")),
+                                            parent_event_id: Some(call_id.clone()),
+                                            call_id: Some(call_id),
+                                            confidence: AttributionConfidence::High,
+                                            kind: EventKind::FileDelta {
+                                                path: path.clone(),
+                                                change_kind: if name.starts_with("write") {
+                                                    FileChangeKind::Created
+                                                } else {
+                                                    FileChangeKind::Modified
+                                                },
+                                                before_hash: None,
+                                                after_hash: None,
+                                                unified_diff: None,
                                             },
-                                            before_hash: None,
-                                            after_hash: None,
-                                            unified_diff: None,
-                                        },
-                                    });
+                                        });
+                                    }
                                 }
                             }
                         }
