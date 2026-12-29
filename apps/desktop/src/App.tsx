@@ -8,7 +8,6 @@ import {
   RiPauseFill,
   RiPlayFill,
   RiPulseLine,
-  RiRecordCircleLine,
   RiSearchLine,
   RiSkipBackLine,
   RiSkipForwardLine,
@@ -48,6 +47,7 @@ import {
   isTauriRuntime,
   listCapturedRevisions,
   loadSession,
+  pickWorkspaceFolder,
   startWorkspaceWatch,
   stopWorkspaceWatch,
 } from "@/lib/ipc";
@@ -390,6 +390,29 @@ export function App() {
 
   const isWatching = Boolean(watchStatus?.active);
 
+  // One-click prominent REC action: if already recording, jump straight to Live tab;
+  // otherwise pop native OS folder picker & immediately start CAS live recording!
+  const handleQuickRecord = useCallback(async () => {
+    setDiffTab("live");
+    if (watchStatus?.active) return;
+
+    const picked = await pickWorkspaceFolder(watchPath || undefined);
+    if (!picked) return;
+    setWatchPath(picked);
+    setWatchBusy(true);
+    setWatchError(null);
+    try {
+      const status = await startWorkspaceWatch(picked);
+      setWatchStatus(status);
+      const revs = await listCapturedRevisions(picked, 80);
+      setLiveRevisions(revs);
+    } catch (err) {
+      setWatchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWatchBusy(false);
+    }
+  }, [watchPath, watchStatus?.active]);
+
   return (
     <div className="tr-shell flex h-screen w-screen overflow-hidden text-text-primary">
       {/* Dual-Rail Left Navigation (48px Tactile Icon Rail + 256px Workspace Tree) */}
@@ -452,19 +475,33 @@ export function App() {
             <Kbd>Ctrl K</Kbd>
           </button>
 
-          {/* Right Global Actions */}
-          <div className="flex shrink-0 items-center gap-1.5">
-            <ToolbarButton
-              tone="outline"
-              icon={RiRecordCircleLine}
-              onClick={() => setDiffTab("live")}
+          {/* Right Global Actions — Prominent Signature REC Button */}
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={watchBusy}
+              onClick={() => void handleQuickRecord()}
               className={cx(
-                "tr-card",
-                isWatching && "border-status-rose-text/40 text-status-rose-text"
+                "inline-flex h-7.5 cursor-pointer items-center gap-2 rounded-lg px-3 text-caption-1-semibold transition-all duration-150 disabled:opacity-50",
+                isWatching
+                  ? "bg-status-rose-text text-text-white shadow-xs hover:opacity-90"
+                  : "border border-status-rose-text/35 bg-status-rose-background/80 text-status-rose-text shadow-2xs hover:bg-status-rose-background"
               )}
             >
-              {isWatching ? t.recordingActive(liveRevisions.length) : t.startRecording}
-            </ToolbarButton>
+              <span
+                className={cx(
+                  "size-2 shrink-0 rounded-full",
+                  isWatching
+                    ? "bg-text-white animate-pulse"
+                    : "bg-status-rose-text"
+                )}
+              />
+              <span>
+                {isWatching
+                  ? t.recordingActive(liveRevisions.length)
+                  : t.startRecording}
+              </span>
+            </button>
 
             <ToolbarButton
               tone="outline"
@@ -534,8 +571,35 @@ export function App() {
               />
             </div>
 
-            {/* Integrated Compact NLE Transport Controls */}
+            {/* Integrated Compact NLE Transport Controls (REC + PLAY Iconic Pair!) */}
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={watchBusy}
+                title={isWatching ? t.stopRecording : t.startRecording}
+                onClick={() => {
+                  if (isWatching) {
+                    void handleStopWatch();
+                  } else {
+                    void handleQuickRecord();
+                  }
+                }}
+                className={cx(
+                  "mr-1 inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-caption-1-semibold transition-all duration-150 disabled:opacity-50",
+                  isWatching
+                    ? "bg-status-rose-text text-text-white shadow-2xs hover:opacity-90"
+                    : "border border-status-rose-text/30 bg-status-rose-background/70 text-status-rose-text hover:bg-status-rose-background"
+                )}
+              >
+                <span
+                  className={cx(
+                    "size-2 shrink-0 rounded-full",
+                    isWatching ? "bg-text-white animate-pulse" : "bg-status-rose-text"
+                  )}
+                />
+                <span>{isWatching ? t.recActiveShort : t.recShort}</span>
+              </button>
+
               <ToolbarButton
                 iconOnly
                 icon={RiSkipBackLine}
@@ -660,6 +724,7 @@ export function App() {
               watchError={watchError}
               watchBusy={watchBusy}
               liveRevisions={liveRevisions}
+              onQuickRecord={() => void handleQuickRecord()}
               onStartWatch={() => void handleStartWatch()}
               onStopWatch={() => void handleStopWatch()}
               onSelectIndex={handleSelectTimelineIndex}

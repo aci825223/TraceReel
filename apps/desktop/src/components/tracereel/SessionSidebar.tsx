@@ -257,25 +257,27 @@ export const SessionSidebar = memo(function SessionSidebar({
                     type="button"
                     onClick={() => onAgentFilterChange(item.id)}
                     className={cx(
-                      "flex h-7 cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 text-left transition-all duration-150",
+                      "flex h-7 cursor-pointer items-center justify-between gap-1 rounded-lg px-1.5 text-left transition-all duration-150",
                       "outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
                       active
                         ? "tr-card text-text-primary ring-1 ring-inset ring-separator-border"
                         : "text-text-secondary hover:bg-background-primary-default/65 hover:text-text-primary"
                     )}
                   >
-                    <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="flex min-w-0 items-center gap-1">
                       {item.dotClass && (
                         <span
                           className={cx("size-1.5 shrink-0 rounded-full", item.dotClass)}
                           aria-hidden
                         />
                       )}
-                      <span className="truncate text-caption-1-medium">{item.label}</span>
+                      <span className="truncate text-[11px] font-medium leading-none">
+                        {item.label}
+                      </span>
                     </span>
                     <span
                       className={cx(
-                        "shrink-0 font-code text-caption-2-regular tabular-nums",
+                        "shrink-0 font-code text-[10px] leading-none tabular-nums",
                         active ? "text-text-secondary" : "text-text-tertiary"
                       )}
                     >

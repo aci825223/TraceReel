@@ -104,17 +104,19 @@ const DICTIONARY = {
     applyResolvedRollback: "按所选方案写入磁盘",
     oursLabel: "当前工作区（后续改动）",
     theirsLabel: "撤回目标（该步之前）",
-    startRecording: "实时录制工作区",
+    startRecording: "开始录制工作区",
     stopRecording: "停止录制",
-    recordingActive: (n: number) => `录制中 · ${n} 次捕获`,
-    watchPathPlaceholder: "输入要监控的项目目录（如 D:\\TraceReel）",
-    watchStartBtn: "开启 CAS 黑匣子",
-    watchStopBtn: "停止监听",
+    recordingActive: (n: number) => `录制中 · ${n} 快照`,
+    recShort: "录制",
+    recActiveShort: "录制中",
+    watchPathPlaceholder: "选择要实时录制的项目目录（如 D:\\TraceReel）",
+    watchStartBtn: "开始录制",
+    watchStopBtn: "停止录制",
     watchBaselineSummary: (files: number, revs: number) =>
       `基线 ${files} 个文件 · 已捕获 ${revs} 次变更`,
     noLiveRevisionsYet: "尚未捕获实时文件改动",
     noLiveRevisionsHint:
-      "开启后，任意 Agent（Codex / OpenCode / Antigravity / Claude Code）或编辑器保存文件都会自动写入 BLAKE3+Zstd 影子快照，并支持对真实磁盘文件执行单步选择性回滚。",
+      "点击「选目录」并开始录制后，任何 Agent 或编辑器保存文件都会自动写入本地增量快照，永不漏抓 Diff，且支持一键真盘局部回滚。",
     realUndoThisRevision: "真实选择性回滚此步",
     realModalTitle: "真实工作区选择性回滚 — 反向三方合并",
     realModalDesc:
@@ -125,11 +127,13 @@ const DICTIONARY = {
     selectiveUndoDryRun: "选择性回滚预演",
     filesStripLabel: "变更文件",
     truncatedDiffLines: (n: number) => `已折叠剩余 ${n} 行 Diff 以保持 120fps 拖动流畅度。`,
-    noInlineDiffTitle: "该历史日志未内嵌行级 Diff",
-    noPatchTextTitle: "该文件变更节点无内嵌补丁文本",
+    noInlineDiffTitle: "当前会话暂无文件代码改动记录",
+    noPatchTextTitle: (file: string) => `${file} 未记录本次代码差异`,
     noInlineDiffHint:
-      "T3 Code 原生 file_change 节点自带完整代码 Diff。对于 Codex / OpenCode / Antigravity / Claude Code 会话，可开启 TraceReel CAS 实时快照，或直接体验下方真实的反向三方合并引擎。",
-    testMergeEngineBtn: "体验真实反向三方合并引擎",
+      "部分 Agent 在整文件覆写时只记录了文件名，未在日志里保存逐行补丁。开启「开始录制工作区」后，TraceReel 会在磁盘层自动抓取每一次改动，以后永不漏抓。",
+    jumpNearestDiffBtn: (file: string) => `查看最近有 Diff 的改动（${file}）`,
+    startLiveRecordCta: "开启工作区实时录制",
+    testMergeEngineBtn: "体验沙盒局部回滚演示 →",
 
     // Selective Undo Modal
     modalTitle: "选择性单步回滚 — 反向三方合并预演",
@@ -265,15 +269,17 @@ const DICTIONARY = {
     theirsLabel: "Before Target Step (Revert)",
     startRecording: "Record Workspace",
     stopRecording: "Stop Recording",
-    recordingActive: (n: number) => `REC · ${n} captured`,
-    watchPathPlaceholder: "Project folder to watch (e.g. D:\\TraceReel)",
-    watchStartBtn: "Start CAS Watcher",
-    watchStopBtn: "Stop Watcher",
+    recordingActive: (n: number) => `REC · ${n} snaps`,
+    recShort: "REC",
+    recActiveShort: "REC",
+    watchPathPlaceholder: "Select project folder to record (e.g. D:\\TraceReel)",
+    watchStartBtn: "Start Recording",
+    watchStopBtn: "Stop Recording",
     watchBaselineSummary: (files: number, revs: number) =>
       `${files} baseline files · ${revs} captured edits`,
     noLiveRevisionsYet: "No live file changes captured yet",
     noLiveRevisionsHint:
-      "Once active, every edit by Codex, OpenCode, Antigravity, Claude Code, or your editor is captured into BLAKE3+Zstd shadow snapshots with real disk Selective Step Undo.",
+      "Browse for a project folder and start recording. Every save by any AI agent or your editor is captured into local incremental snapshots with real disk Selective Undo.",
     realUndoThisRevision: "Real Selective Undo",
     realModalTitle: "Live Workspace Selective Undo — Reverse 3-Way Merge",
     realModalDesc:
@@ -286,11 +292,13 @@ const DICTIONARY = {
     filesStripLabel: "Files",
     truncatedDiffLines: (n: number) =>
       `Truncated ${n} additional diff lines to maintain 120fps scrubbing budget.`,
-    noInlineDiffTitle: "No inline file diffs in this historical log",
-    noPatchTextTitle: "File delta has no embedded patch text",
+    noInlineDiffTitle: "No file diffs recorded in this session",
+    noPatchTextTitle: (file: string) => `No diff text logged for ${file}`,
     noInlineDiffHint:
-      "T3 Code native file_change steps include full diffs immediately. For passive Codex, OpenCode, Antigravity, or Claude Code sessions, attach TraceReel CAS Watcher or try the live Selective Undo engine below.",
-    testMergeEngineBtn: "Test Real Reverse 3-Way Merge Engine",
+      "When an agent overwrites a full file, some logs only record the filename without line-by-line patch text. Turn on Record Workspace to capture every disk edit automatically.",
+    jumpNearestDiffBtn: (file: string) => `Jump to Nearest Diff (${file})`,
+    startLiveRecordCta: "Start Workspace Recording",
+    testMergeEngineBtn: "Or try sandbox selective-undo demo →",
 
     // Selective Undo Modal
     modalTitle: "Selective Step Undo — Reverse 3-Way Merge Dry-Run",

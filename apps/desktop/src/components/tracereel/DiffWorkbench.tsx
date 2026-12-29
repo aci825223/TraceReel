@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from "react";
 import {
+  RiArrowRightLine,
   RiCheckboxBlankLine,
   RiCheckboxFill,
   RiFileCodeLine,
@@ -35,6 +36,7 @@ interface DiffWorkbenchProps {
   watchError: string | null;
   watchBusy: boolean;
   liveRevisions: RevisionWithDiff[];
+  onQuickRecord: () => void;
   onStartWatch: () => void;
   onStopWatch: () => void;
   onSelectIndex: (index: number) => void;
@@ -62,6 +64,7 @@ export const DiffWorkbench = memo(function DiffWorkbench({
   watchError,
   watchBusy,
   liveRevisions,
+  onQuickRecord,
   onStartWatch,
   onStopWatch,
   onSelectIndex,
@@ -99,6 +102,49 @@ export const DiffWorkbench = memo(function DiffWorkbench({
     }
     return nearestBefore ?? fileDeltas[0];
   }, [activeIndex, fileDeltas]);
+
+  // Nearest file delta that actually contains viewable diff text (for 1-click escape from empty patches)
+  const nearestDiffDelta = useMemo<FileDeltaRef | null>(() => {
+    let best: FileDeltaRef | null = null;
+    let bestDist = Infinity;
+    for (const d of fileDeltas) {
+      if (!d.unifiedDiff || !d.unifiedDiff.trim()) continue;
+      const dist = Math.abs(d.eventIndex - activeIndex);
+      if (dist < bestDist) {
+        best = d;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }, [activeIndex, fileDeltas]);
+
+  // Disambiguate colliding basenames in the top file strip (e.g. Cargo.toml vs tracereel-core/Cargo.toml)
+  const fileStripItems = useMemo(() => {
+    const slice = touchedFiles.slice(0, 18);
+    const baseCounts = new Map<string, number>();
+    for (const p of slice) {
+      const base = p.split("/").pop() || p;
+      baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1);
+    }
+    return slice.map((filePath) => {
+      const parts = filePath.split("/").filter(Boolean);
+      const base = parts[parts.length - 1] || filePath;
+      const label =
+        (baseCounts.get(base) ?? 0) > 1 && parts.length >= 2
+          ? `${parts[parts.length - 2]}/${base}`
+          : base;
+      const matching = fileDeltas.filter(
+        (d) => d.path.replace(/\\/g, "/") === filePath
+      );
+      const withDiff = matching.find((d) => Boolean(d.unifiedDiff?.trim()));
+      return {
+        filePath,
+        label,
+        targetDelta: withDiff ?? matching[0] ?? null,
+        hasDiff: Boolean(withDiff),
+      };
+    });
+  }, [touchedFiles, fileDeltas]);
 
   const activeLiveRev = useMemo<RevisionWithDiff | null>(() => {
     if (liveRevisions.length === 0) return null;
@@ -224,32 +270,36 @@ export const DiffWorkbench = memo(function DiffWorkbench({
       </div>
 
       {/* TAB 1: Session Diff File Strip */}
-      {activeTab === "session" && touchedFiles.length > 0 && (
+      {activeTab === "session" && fileStripItems.length > 0 && (
         <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-separator-border bg-background-secondary-default/40 px-3">
           <span className="mr-1 shrink-0 font-code text-caption-2-regular text-text-tertiary tabular-nums">
             {t.filesStripLabel} ({touchedFiles.length})
           </span>
-          {touchedFiles.slice(0, 18).map((filePath) => {
-            const firstMatch = fileDeltas.find(
-              (d) => d.path.replace(/\\/g, "/") === filePath
-            );
+          {fileStripItems.map(({ filePath, label, targetDelta, hasDiff }) => {
             const isCurrent =
               activeDelta && activeDelta.path.replace(/\\/g, "/") === filePath;
             return (
               <button
                 key={filePath}
                 type="button"
+                title={filePath}
                 onClick={() => {
-                  if (firstMatch) onSelectIndex(firstMatch.eventIndex);
+                  if (targetDelta) onSelectIndex(targetDelta.eventIndex);
                 }}
                 className={cx(
-                  "h-6 shrink-0 cursor-pointer rounded-md px-2 font-code text-caption-2-medium transition-colors duration-150",
+                  "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 font-code text-caption-2-medium transition-colors duration-150",
                   isCurrent
                     ? "tr-card text-text-primary ring-1 ring-inset ring-separator-border"
                     : "text-text-secondary hover:bg-background-tertiary-default/60 hover:text-text-primary"
                 )}
               >
-                {filePath.split("/").pop() || filePath}
+                <span
+                  className={cx(
+                    "size-1.5 shrink-0 rounded-full",
+                    hasDiff ? "bg-status-lime-text" : "bg-text-tertiary/40"
+                  )}
+                />
+                <span>{label}</span>
               </button>
             );
           })}
@@ -430,26 +480,52 @@ export const DiffWorkbench = memo(function DiffWorkbench({
             </div>
           </div>
         ) : (
-          <div className="tr-hatch flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+          <div className="tr-hatch flex h-full flex-col items-center justify-center gap-3.5 px-6 text-center">
             <div className="tr-card flex size-10 items-center justify-center rounded-xl border border-separator-border text-foreground-icon-tertiary">
               <RiGitCommitLine className="size-4" aria-hidden />
             </div>
-            <div>
-              <p className="text-body-2-medium text-text-primary">
-                {fileDeltas.length === 0 ? t.noInlineDiffTitle : t.noPatchTextTitle}
+            <div className="max-w-md">
+              <p className="text-body-2-semibold text-text-primary">
+                {activeDelta
+                  ? t.noPatchTextTitle(
+                      activeDelta.path.replace(/\\/g, "/").split("/").pop() || activeDelta.path
+                    )
+                  : t.noInlineDiffTitle}
               </p>
-              <p className="mt-1 max-w-sm text-caption-1-regular text-text-tertiary">
+              <p className="mt-1.5 text-caption-1-regular leading-relaxed text-text-tertiary">
                 {t.noInlineDiffHint}
               </p>
             </div>
-            <ToolbarButton
-              tone="solid"
-              icon={RiHistoryLine}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {nearestDiffDelta && (
+                <ToolbarButton
+                  tone="solid"
+                  icon={RiArrowRightLine}
+                  onClick={() => onSelectIndex(nearestDiffDelta.eventIndex)}
+                  className="h-8 px-3"
+                >
+                  {t.jumpNearestDiffBtn(
+                    nearestDiffDelta.path.replace(/\\/g, "/").split("/").pop() ||
+                      nearestDiffDelta.path
+                  )}
+                </ToolbarButton>
+              )}
+              <button
+                type="button"
+                onClick={onQuickRecord}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-status-rose-text/30 bg-status-rose-background/80 px-3 text-caption-1-medium text-status-rose-text transition-colors hover:bg-status-rose-background"
+              >
+                <span className="size-2 rounded-full bg-status-rose-text" />
+                <span>{t.startLiveRecordCta}</span>
+              </button>
+            </div>
+            <button
+              type="button"
               onClick={() => onOpenSelectiveUndo(activeDelta?.path)}
-              className="h-8 px-3"
+              className="mt-1 cursor-pointer text-caption-2-medium text-text-tertiary underline-offset-4 transition-colors hover:text-text-primary hover:underline"
             >
               {t.testMergeEngineBtn}
-            </ToolbarButton>
+            </button>
           </div>
         )}
       </div>
