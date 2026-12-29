@@ -11,8 +11,6 @@ import {
   RiZoomInLine,
   RiZoomOutLine,
 } from "@remixicon/react";
-import { Chip } from "@/components/base/badges/chip";
-import { Button } from "@/components/base/buttons/button";
 import { Kbd } from "@/components/base/kbd/kbd";
 import { Spinner } from "@/components/base/spinner/spinner";
 import { DiffWorkbench } from "@/components/tracereel/DiffWorkbench";
@@ -23,8 +21,9 @@ import {
   SessionSidebar,
 } from "@/components/tracereel/SessionSidebar";
 import { TimelineCanvas } from "@/components/tracereel/TimelineCanvas";
+import { ToolbarButton } from "@/components/tracereel/ToolbarButton";
 import {
-  agentChipColor,
+  agentDotClass,
   agentLabel,
   formatCompactNumber,
   isErrorEvent,
@@ -34,6 +33,7 @@ import {
 import { useI18n } from "@/lib/i18n";
 import { discoverSessions, isTauriRuntime, loadSession } from "@/lib/ipc";
 import type { LoadedSessionPayload, TraceSessionSummary } from "@/types/trace";
+import { cx } from "@/utils/cx";
 
 const PLAYBACK_SPEEDS = [1, 2, 5] as const;
 
@@ -194,14 +194,23 @@ export function App() {
     ? `${selectedSummary.agent}:${selectedSummary.session_id}`
     : null;
 
-  const openSelectiveUndo = (fileHint?: string) => {
+  const openSelectiveUndo = useCallback((fileHint?: string) => {
     setUndoFileHint(fileHint);
     setUndoModalOpen(true);
-  };
+  }, []);
+
+  const handleSelectTimelineIndex = useCallback((idx: number) => {
+    setIsPlaying(false);
+    setActiveIndex(idx);
+  }, []);
+
+  const handleRefreshSessions = useCallback(() => {
+    void fetchSessions();
+  }, [fetchSessions]);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background-full text-text-primary">
-      {/* Left Multi-Agent Session Navigator */}
+      {/* Left T3/Orca Workspace Session Navigator */}
       <SessionSidebar
         sessions={sessions}
         selectedKey={selectedKey}
@@ -212,191 +221,173 @@ export function App() {
         onSelectSession={setSelectedSummary}
         onAgentFilterChange={setAgentFilter}
         onSearchChange={setSearchQuery}
-        onRefresh={() => void fetchSessions()}
+        onRefresh={handleRefreshSessions}
       />
 
-      {/* Right Main Flight Recorder Stage */}
-      <main className="flex min-w-0 flex-1 flex-col gap-3 overflow-hidden p-4">
-        {/* Top Session Telemetry Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-separator-border bg-background-primary-default px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              {selectedSummary && (
-                <Chip variant="caption" color={agentChipColor(selectedSummary.agent)}>
-                  {agentLabel(selectedSummary.agent)}
-                </Chip>
-              )}
-              <h1 className="truncate text-headline-semibold text-text-primary">
-                {selectedSummary?.title || t.selectSessionPrompt}
-              </h1>
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-3 text-caption-1-regular text-text-tertiary">
-              <span className="font-code">
-                {selectedSummary?.workspace_root
-                  ? shortPath(selectedSummary.workspace_root)
-                  : "—"}
+      {/* Right Edge-to-Edge Studio Workbench */}
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background-primary-default">
+        {/* 44px Unified Titlebar / Session Telemetry Strip */}
+        <header className="flex h-11 shrink-0 items-center justify-between gap-4 border-b border-separator-border px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            {selectedSummary && (
+              <span
+                title={agentLabel(selectedSummary.agent)}
+                className={cx(
+                  "size-2 shrink-0 rounded-full",
+                  agentDotClass(selectedSummary.agent)
+                )}
+              />
+            )}
+            <h1 className="truncate text-body-2-semibold text-text-primary">
+              {selectedSummary?.title || t.selectSessionPrompt}
+            </h1>
+            {selectedSummary && (
+              <span className="hidden truncate font-code text-caption-2-regular text-text-tertiary md:inline">
+                {agentLabel(selectedSummary.agent)}
+                {selectedSummary.workspace_root
+                  ? ` · ${shortPath(selectedSummary.workspace_root)}`
+                  : ""}
+                {selectedSummary.model ? ` · ${selectedSummary.model}` : ""}
               </span>
-              {selectedSummary?.model && (
-                <>
-                  <span>·</span>
-                  <span className="font-code text-text-secondary">{selectedSummary.model}</span>
-                </>
-              )}
-              {selectedSummary && totalTokens(selectedSummary.token_usage) > 0 && (
-                <>
-                  <span>·</span>
-                  <span className="font-code text-status-yellow-text">
-                    {t.tokensLabel(formatCompactNumber(totalTokens(selectedSummary.token_usage)))}
-                  </span>
-                </>
-              )}
-            </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-3">
             {causalGraph && (
-              <div className="hidden items-center gap-2 xl:flex">
-                <Chip variant="caption" color="soft">
-                  <RiGitBranchLine className="mr-1 size-3.5" aria-hidden />
+              <div className="hidden items-center gap-3 font-code text-caption-2-regular text-text-secondary tabular-nums xl:flex">
+                <span className="inline-flex items-center gap-1">
+                  <RiGitBranchLine className="size-3.5 text-text-tertiary" aria-hidden />
                   {t.causalEdges(causalGraph.edges.length)}
-                </Chip>
-                <Chip variant="caption" color="soft">
-                  {t.toolsCount(causalGraph.tool_call_count)}
-                </Chip>
-                <Chip
-                  variant="caption"
-                  color={causalGraph.error_count > 0 ? "rose" : "lime"}
+                </span>
+                <span>{t.toolsCount(causalGraph.tool_call_count)}</span>
+                <span
+                  className={
+                    causalGraph.error_count > 0 ? "text-status-rose-text" : "text-text-tertiary"
+                  }
                 >
                   {t.errorsCount(causalGraph.error_count)}
-                </Chip>
-                <Chip variant="caption" color="lime">
+                </span>
+                <span className="text-status-lime-text">
                   {t.filesCount(causalGraph.touched_files.length)}
-                </Chip>
+                </span>
+                {selectedSummary && totalTokens(selectedSummary.token_usage) > 0 && (
+                  <span className="text-text-tertiary">
+                    {t.tokensLabel(formatCompactNumber(totalTokens(selectedSummary.token_usage)))}
+                  </span>
+                )}
               </div>
             )}
 
-            <Button
-              variant="primary"
-              size="small"
-              leadingIcon={RiHistoryLine}
+            <ToolbarButton
+              tone="solid"
+              icon={RiHistoryLine}
               onClick={() => openSelectiveUndo(causalGraph?.touched_files[0])}
             >
               {t.selectiveUndo}
-            </Button>
+            </ToolbarButton>
           </div>
         </header>
 
-        {/* NLE Transport Controls Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator-border bg-background-secondary-default px-3 py-2">
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="secondary"
-              size="xs"
+        {/* 38px Strictly Uniform Monochrome NLE Transport Strip */}
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator-border bg-background-secondary-default/40 px-3">
+          <div className="flex items-center gap-1">
+            <ToolbarButton
               iconOnly
-              leadingIcon={RiSkipBackLine}
+              icon={RiSkipBackLine}
               aria-label={t.prevEvent}
+              title={t.prevEvent}
               disabled={events.length === 0 || activeIndex === 0}
               onClick={() => {
                 setIsPlaying(false);
                 setActiveIndex((i) => Math.max(0, i - 1));
               }}
             />
-            <Button
-              variant="primary"
-              size="xs"
-              leadingIcon={isPlaying ? RiPauseFill : RiPlayFill}
+            <ToolbarButton
+              tone="solid"
+              icon={isPlaying ? RiPauseFill : RiPlayFill}
               disabled={events.length <= 1}
               onClick={() => setIsPlaying((p) => !p)}
             >
               {isPlaying ? t.pause : t.play}
-            </Button>
-            <Button
-              variant="secondary"
-              size="xs"
+            </ToolbarButton>
+            <ToolbarButton
               iconOnly
-              leadingIcon={RiSkipForwardLine}
+              icon={RiSkipForwardLine}
               aria-label={t.nextEvent}
+              title={t.nextEvent}
               disabled={events.length === 0 || activeIndex >= events.length - 1}
               onClick={() => {
                 setIsPlaying(false);
                 setActiveIndex((i) => Math.min(events.length - 1, i + 1));
               }}
             />
-
-            <Button
-              variant="ghost"
-              size="xs"
+            <ToolbarButton
               onClick={() => setSpeedIdx((i) => (i + 1) % PLAYBACK_SPEEDS.length)}
+              className="font-code tabular-nums"
             >
               {PLAYBACK_SPEEDS[speedIdx]}x
-            </Button>
+            </ToolbarButton>
 
-            <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden />
+            <span className="mx-1.5 h-4 w-px bg-separator-border" aria-hidden />
 
-            <Button
-              variant="ghost"
-              size="xs"
-              leadingIcon={RiBugLine}
+            <ToolbarButton
+              icon={RiBugLine}
               disabled={!causalGraph || causalGraph.error_count === 0}
               onClick={jumpToNextError}
             >
               {t.nextError}
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              leadingIcon={RiFileEditLine}
+            </ToolbarButton>
+            <ToolbarButton
+              icon={RiFileEditLine}
               disabled={!causalGraph || causalGraph.touched_files.length === 0}
               onClick={jumpToNextFileDelta}
             >
               {t.nextFileEdit}
-            </Button>
+            </ToolbarButton>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="font-code text-caption-1-medium text-text-secondary">
+          <div className="flex items-center gap-1.5">
+            <span className="font-code text-caption-1-medium text-text-secondary tabular-nums">
               {events.length > 0 ? t.frameCounter(activeIndex + 1, events.length) : t.noEvents}
             </span>
-            <span className="hidden items-center gap-1 text-caption-2-regular text-text-tertiary lg:inline-flex">
+            <span className="hidden items-center gap-1 pl-1 text-caption-2-regular text-text-tertiary lg:inline-flex">
               <Kbd>Space</Kbd>
               <Kbd>←</Kbd>
               <Kbd>→</Kbd>
             </span>
 
-            <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden />
+            <span className="mx-1.5 h-4 w-px bg-separator-border" aria-hidden />
 
-            <Button
-              variant="ghost"
-              size="xs"
+            <ToolbarButton
               iconOnly
-              leadingIcon={RiZoomOutLine}
+              icon={RiZoomOutLine}
               aria-label={t.zoomOut}
+              title={t.zoomOut}
               disabled={zoom <= 1}
               onClick={() => setZoom((z) => Math.max(1, Number((z / 1.4).toFixed(2))))}
             />
-            <span className="w-10 text-center font-code text-caption-2-medium text-text-secondary">
+            <span className="w-9 text-center font-code text-caption-2-medium text-text-secondary tabular-nums">
               {zoom.toFixed(1)}x
             </span>
-            <Button
-              variant="ghost"
-              size="xs"
+            <ToolbarButton
               iconOnly
-              leadingIcon={RiZoomInLine}
+              icon={RiZoomInLine}
               aria-label={t.zoomIn}
+              title={t.zoomIn}
               disabled={zoom >= 12}
               onClick={() => setZoom((z) => Math.min(12, Number((z * 1.4).toFixed(2))))}
             />
           </div>
         </div>
 
-        {/* 120fps Three-Track Canvas NLE Timeline */}
+        {/* Edge-to-Edge Precision Canvas Timeline */}
         {loadingTimeline ? (
-          <div className="flex h-[190px] items-center justify-center gap-2 rounded-2xl border border-separator-border bg-background-primary-default text-body-2-medium text-text-secondary">
+          <div className="flex h-[162px] shrink-0 items-center justify-center gap-2 border-b border-separator-border bg-background-full text-caption-1-medium text-text-secondary">
             <Spinner size="sm" />
             <span>{t.loadingTimeline}</span>
           </div>
         ) : loadError ? (
-          <div className="flex h-[190px] items-center justify-center rounded-2xl border border-separator-border bg-status-rose-background/40 p-4 text-body-2-medium text-status-rose-text">
+          <div className="flex h-[162px] shrink-0 items-center justify-center border-b border-separator-border bg-status-rose-background/30 p-4 text-caption-1-medium text-status-rose-text">
             {t.loadFailed(loadError)}
           </div>
         ) : (
@@ -404,26 +395,22 @@ export function App() {
             events={events}
             causalGraph={causalGraph}
             activeIndex={activeIndex}
+            isPlaying={isPlaying}
             zoom={zoom}
-            onSelectIndex={(idx) => {
-              setIsPlaying(false);
-              setActiveIndex(idx);
-            }}
+            onSelectIndex={handleSelectTimelineIndex}
             onZoomChange={setZoom}
           />
         )}
 
-        {/* Bottom Split Workbench: Event Inspector + Virtual Diff Viewer */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-2">
+        {/* Bottom 50/50 Hairline Split Workbench */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-separator-border lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0">
           <EventInspector
             events={events}
             causalGraph={causalGraph}
             activeIndex={activeIndex}
+            isPlaying={isPlaying}
             startMs={startMs}
-            onSelectIndex={(idx) => {
-              setIsPlaying(false);
-              setActiveIndex(idx);
-            }}
+            onSelectIndex={handleSelectTimelineIndex}
             onOpenSelectiveUndo={openSelectiveUndo}
           />
 
@@ -431,10 +418,7 @@ export function App() {
             events={events}
             activeIndex={activeIndex}
             touchedFiles={causalGraph?.touched_files ?? []}
-            onSelectIndex={(idx) => {
-              setIsPlaying(false);
-              setActiveIndex(idx);
-            }}
+            onSelectIndex={handleSelectTimelineIndex}
             onOpenSelectiveUndo={openSelectiveUndo}
           />
         </div>

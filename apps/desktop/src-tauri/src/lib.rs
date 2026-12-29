@@ -71,6 +71,39 @@ fn revert_rollback(workspace_root: String, tx_id: String) -> Result<RollbackTran
     undo_rollback(&cas, &tx_id).map_err(|e| e.to_string())
 }
 
+/// Sanitize an arbitrary path hint (which may be a Windows absolute path like `/D:/TraceReel/README.md`)
+/// into a safe relative path inside the isolated sandbox workspace.
+fn sanitize_sandbox_rel_path(raw: Option<String>) -> String {
+    let default_path = "src/timeline_engine.ts".to_string();
+    let Some(s) = raw else {
+        return default_path;
+    };
+    let normalized = s.trim().replace('\\', "/");
+    if normalized.is_empty() {
+        return default_path;
+    }
+    let parts: Vec<&str> = normalized
+        .split('/')
+        .filter(|seg| {
+            !seg.is_empty()
+                && *seg != "."
+                && *seg != ".."
+                && !seg.contains(':')
+                && !seg.contains('*')
+                && !seg.contains('?')
+                && !seg.contains('"')
+                && !seg.contains('<')
+                && !seg.contains('>')
+                && !seg.contains('|')
+        })
+        .collect();
+    if parts.is_empty() {
+        return default_path;
+    }
+    let take_start = parts.len().saturating_sub(2);
+    parts[take_start..].join("/")
+}
+
 /// Interactive verification command: executes real reverse 3-way merge + transactional apply
 /// + undo-of-undo inside an isolated temp directory without touching the user's real project.
 #[tauri::command]
@@ -78,9 +111,7 @@ fn run_selective_undo_sandbox_demo(
     file_name: Option<String>,
     simulate_conflict: Option<bool>,
 ) -> Result<SandboxUndoDemoResult, String> {
-    let fname = file_name
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "src/timeline_engine.ts".to_string());
+    let fname = sanitize_sandbox_rel_path(file_name);
     let conflict_mode = simulate_conflict.unwrap_or(false);
 
     let sandbox_root = std::env::temp_dir().join(format!(

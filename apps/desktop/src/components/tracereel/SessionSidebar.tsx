@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   RiArrowDownSLine,
   RiArrowRightSLine,
@@ -8,9 +8,8 @@ import {
   RiTranslate2,
 } from "@remixicon/react";
 import { ThemeToggle } from "@/components/application/theme/theme-toggle";
-import { StatusDot } from "@/components/base/badges/status-dot";
-import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
+import { ToolbarButton } from "@/components/tracereel/ToolbarButton";
 import {
   agentDotClass,
   agentLabel,
@@ -46,7 +45,7 @@ interface WorkspaceGroup {
   sessions: TraceSessionSummary[];
 }
 
-export function SessionSidebar({
+export const SessionSidebar = memo(function SessionSidebar({
   sessions,
   selectedKey,
   agentFilter,
@@ -62,15 +61,14 @@ export function SessionSidebar({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   const filterItems = useMemo(
-    () =>
-      [
-        { id: "all" as const, label: t.filterAll },
-        { id: "antigravity" as const, label: "Antigravity", dotClass: "bg-status-purple-text" },
-        { id: "t3code" as const, label: "T3 Code", dotClass: "bg-status-blue-text" },
-        { id: "codex" as const, label: "Codex", dotClass: "bg-status-lime-text" },
-        { id: "opencode" as const, label: "OpenCode", dotClass: "bg-status-cyan-text" },
-        { id: "claude_code" as const, label: "Claude Code", dotClass: "bg-status-orange-text" },
-      ],
+    () => [
+      { id: "all" as const, label: t.filterAll },
+      { id: "antigravity" as const, label: "Antigravity", dotClass: "bg-status-purple-text" },
+      { id: "t3code" as const, label: "T3 Code", dotClass: "bg-status-blue-text" },
+      { id: "codex" as const, label: "Codex", dotClass: "bg-status-lime-text" },
+      { id: "opencode" as const, label: "OpenCode", dotClass: "bg-status-cyan-text" },
+      { id: "claude_code" as const, label: "Claude Code", dotClass: "bg-status-orange-text" },
+    ],
     [t.filterAll]
   );
 
@@ -84,9 +82,7 @@ export function SessionSidebar({
       claude_code: 0,
     };
     for (const s of sessions) {
-      if (s.agent in map) {
-        map[s.agent] += 1;
-      }
+      if (s.agent in map) map[s.agent] += 1;
     }
     return map;
   }, [sessions]);
@@ -148,43 +144,51 @@ export function SessionSidebar({
 
   return (
     <aside className="flex h-full w-72 shrink-0 flex-col border-r border-separator-border bg-background-secondary-default select-none">
-      {/* Minimal T3/Orca-style Top Chrome */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
+      {/* Strictly Uniform 44px Header — all 3 right actions are exact 28px (h-7) monochrome controls */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-separator-border px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-500 text-text-white shadow-2xs">
+          <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-text-primary text-background-full">
             <RiFilmLine className="size-3.5" aria-hidden />
           </div>
-          <span className="truncate text-body-semibold text-text-primary">TraceReel</span>
-          <StatusDot color={isLiveTauri ? "green" : "yellow"} />
+          <span className="truncate text-body-2-semibold tracking-tight text-text-primary">
+            TraceReel
+          </span>
+          <span
+            title={isLiveTauri ? "Live local engine" : "Preview mode"}
+            className={cx(
+              "size-1.5 shrink-0 rounded-full",
+              isLiveTauri ? "bg-status-lime-text" : "bg-status-yellow-text"
+            )}
+          />
         </div>
 
-        <div className="flex items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="xs"
-            leadingIcon={RiTranslate2}
+        <div className="flex items-center gap-1">
+          <ToolbarButton
+            icon={RiTranslate2}
             title={t.switchLanguage}
             aria-label={t.switchLanguage}
             onClick={toggleLocale}
+            className="px-2"
           >
             {locale === "zh" ? "中" : "EN"}
-          </Button>
-          <Button
-            variant="ghost"
-            size="small"
+          </ToolbarButton>
+          <ToolbarButton
             iconOnly
-            leadingIcon={RiRefreshLine}
+            icon={RiRefreshLine}
             title={t.refreshSessions}
             aria-label={t.refreshSessions}
             onClick={onRefresh}
             disabled={isLoading}
           />
-          <ThemeToggle collapsed />
+          <ThemeToggle
+            collapsed
+            className="!size-7 !rounded-md text-text-secondary hover:!bg-background-tertiary-default/70 hover:text-text-primary [&_svg]:!size-3.5"
+          />
         </div>
       </div>
 
-      {/* Compact Search + Clean 2x3 Full-Label Source Switcher */}
-      <div className="flex flex-col gap-2 border-b border-separator-border px-2.5 pb-2.5">
+      {/* Compact Search + Uniform 2x3 Source Filter */}
+      <div className="flex flex-col gap-2 border-b border-separator-border p-2.5">
         <SearchField
           aria-label={t.searchPlaceholder}
           placeholder={t.searchPlaceholder}
@@ -205,11 +209,11 @@ export function SessionSidebar({
                 type="button"
                 onClick={() => onAgentFilterChange(item.id)}
                 className={cx(
-                  "flex cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left transition-colors duration-150",
+                  "flex h-7 cursor-pointer items-center justify-between gap-1.5 rounded-md px-2 text-left transition-colors duration-150",
                   "outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
                   active
-                    ? "bg-background-primary-default text-text-primary shadow-2xs ring-1 ring-inset ring-separator-border"
-                    : "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary"
+                    ? "bg-background-primary-default text-text-primary ring-1 ring-inset ring-separator-border"
+                    : "text-text-secondary hover:bg-background-tertiary-default/60 hover:text-text-primary"
                 )}
               >
                 <span className="flex min-w-0 items-center gap-1.5">
@@ -245,7 +249,7 @@ export function SessionSidebar({
             </p>
           </div>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1.5">
             {groups.map((group) => {
               const isCollapsed = Boolean(collapsedGroups[group.key]);
               return (
@@ -254,7 +258,7 @@ export function SessionSidebar({
                     type="button"
                     title={group.fullPath}
                     onClick={() => toggleGroup(group.key)}
-                    className="group flex h-7 w-full cursor-pointer items-center justify-between gap-1.5 rounded-md px-1.5 text-left transition-colors duration-150 hover:bg-background-secondary-hover"
+                    className="group flex h-7 w-full cursor-pointer items-center justify-between gap-1.5 rounded-md px-1.5 text-left transition-colors duration-150 hover:bg-background-tertiary-default/50"
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
                       {isCollapsed ? (
@@ -295,11 +299,11 @@ export function SessionSidebar({
                             type="button"
                             onClick={() => onSelectSession(session)}
                             className={cx(
-                              "group relative flex w-full cursor-pointer flex-col rounded-lg px-2 py-1.5 text-left transition-colors duration-150",
+                              "group relative flex w-full cursor-pointer flex-col rounded-md px-2 py-1.5 text-left transition-colors duration-150",
                               "outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
                               selected
-                                ? "bg-background-primary-default text-text-primary shadow-2xs ring-1 ring-inset ring-separator-border"
-                                : "text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
+                                ? "bg-background-primary-default text-text-primary ring-1 ring-inset ring-separator-border"
+                                : "text-text-secondary hover:bg-background-tertiary-default/45 hover:text-text-primary"
                             )}
                           >
                             <div className="flex w-full items-center gap-2">
@@ -315,7 +319,7 @@ export function SessionSidebar({
                                   "min-w-0 flex-1 truncate text-caption-1-regular",
                                   selected
                                     ? "font-medium text-text-primary"
-                                    : "text-text-primary/90"
+                                    : "text-text-primary/85"
                                 )}
                               >
                                 {session.title || t.untitledThread}
@@ -352,11 +356,11 @@ export function SessionSidebar({
         )}
       </div>
 
-      {/* Quiet Footer Telemetry */}
+      {/* Quiet Status Footer */}
       <div className="flex h-8 shrink-0 items-center justify-between border-t border-separator-border px-3 text-caption-2-regular text-text-tertiary">
         <span className="tabular-nums">{t.threadsCount(filtered.length, sessions.length)}</span>
         <span>{t.agentsConnected(5)}</span>
       </div>
     </aside>
   );
-}
+});

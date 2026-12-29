@@ -6,7 +6,6 @@ import {
   RiRefreshLine,
   RiShieldCheckLine,
 } from "@remixicon/react";
-import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
 import {
@@ -14,6 +13,7 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control";
 import { Spinner } from "@/components/base/spinner/spinner";
+import { ToolbarButton } from "@/components/tracereel/ToolbarButton";
 import { useI18n } from "@/lib/i18n";
 import { runSelectiveUndoSandboxDemo } from "@/lib/ipc";
 import type { SandboxUndoDemoResult } from "@/types/trace";
@@ -68,9 +68,9 @@ export function SelectiveUndoModal({
       {({ close }) => (
         <>
           <ModalHeader title={t.modalTitle} description={t.modalDesc} />
-          <ModalBody className="flex flex-col gap-4">
-            {/* Mode Switcher */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <ModalBody className="flex flex-col gap-3.5">
+            {/* Mode Switcher + Neutral Outline Re-run */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <SegmentedControl
                 aria-label={t.modalTitle}
                 selectedKeys={new Set([mode])}
@@ -83,15 +83,14 @@ export function SelectiveUndoModal({
                 <SegmentedControlItem id="conflict">{t.scenarioConflict}</SegmentedControlItem>
               </SegmentedControl>
 
-              <Button
-                variant="ghost"
-                size="small"
-                leadingIcon={RiRefreshLine}
+              <ToolbarButton
+                tone="outline"
+                icon={RiRefreshLine}
                 onClick={() => void runDryRun(mode)}
                 disabled={loading}
               >
                 {t.rerunEngine}
-              </Button>
+              </ToolbarButton>
             </div>
 
             {loading && (
@@ -102,26 +101,38 @@ export function SelectiveUndoModal({
             )}
 
             {error && (
-              <div className="rounded-xl bg-status-rose-background p-3 text-body-2-medium text-status-rose-text">
+              <div className="rounded-lg border border-status-rose-text/30 bg-status-rose-background/50 p-3 font-code text-caption-1-medium text-status-rose-text">
                 {error}
               </div>
             )}
 
             {!loading && result && primaryFile && (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator-border bg-background-secondary-default px-3.5 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-code text-body-2-semibold text-text-primary">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator-border bg-background-secondary-default px-3 py-2">
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={cx(
+                        "size-2 shrink-0 rounded-full",
+                        primaryFile.status === "conflict"
+                          ? "bg-status-rose-text"
+                          : "bg-status-lime-text"
+                      )}
+                    />
+                    <span className="font-code text-caption-1-semibold text-text-primary">
                       {primaryFile.relative_path}
                     </span>
-                    <Chip
-                      variant="caption"
-                      color={primaryFile.status === "conflict" ? "rose" : "lime"}
+                    <span
+                      className={cx(
+                        "font-code text-caption-2-medium",
+                        primaryFile.status === "conflict"
+                          ? "text-status-rose-text"
+                          : "text-status-lime-text"
+                      )}
                     >
                       {primaryFile.status === "conflict"
                         ? t.statusConflictBlocked
                         : t.statusCleanMerge}
-                    </Chip>
+                    </span>
                   </div>
                   <span className="font-code text-caption-2-regular text-text-tertiary">
                     tx: {result.tx_committed.tx_id.slice(0, 14)}
@@ -131,10 +142,10 @@ export function SelectiveUndoModal({
                 {/* Warning Banner */}
                 <div
                   className={cx(
-                    "flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-caption-1-regular",
+                    "flex items-start gap-2 rounded-lg border px-3 py-2 text-caption-1-regular",
                     primaryFile.status === "conflict"
-                      ? "bg-status-rose-background text-status-rose-text"
-                      : "bg-status-yellow-background text-status-yellow-text"
+                      ? "border-status-rose-text/25 bg-status-rose-background/40 text-status-rose-text"
+                      : "border-separator-border bg-background-secondary-default/70 text-text-secondary"
                   )}
                 >
                   <RiErrorWarningLine className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -149,8 +160,8 @@ export function SelectiveUndoModal({
 
                 {/* Diff / Merged Preview */}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <div className="flex flex-col overflow-hidden rounded-xl border border-separator-border">
-                    <div className="border-b border-separator-border bg-background-secondary-default px-3 py-1.5 text-caption-1-semibold text-text-secondary">
+                  <div className="flex flex-col overflow-hidden rounded-lg border border-separator-border">
+                    <div className="border-b border-separator-border bg-background-secondary-default px-3 py-1.5 text-caption-2-semibold text-text-secondary">
                       {primaryFile.status === "conflict"
                         ? t.conflictMarkersTitle
                         : t.dryRunPatchTitle}
@@ -160,22 +171,22 @@ export function SelectiveUndoModal({
                     </pre>
                   </div>
 
-                  <div className="flex flex-col overflow-hidden rounded-xl border border-separator-border">
+                  <div className="flex flex-col overflow-hidden rounded-lg border border-separator-border">
                     <div className="flex items-center justify-between border-b border-separator-border bg-background-secondary-default px-3 py-1.5">
-                      <span className="text-caption-1-semibold text-text-secondary">
+                      <span className="text-caption-2-semibold text-text-secondary">
                         {stage === "undone"
                           ? t.restoredUndoOfUndoTitle
                           : t.resultingFileTitle}
                       </span>
                       {stage === "committed" && (
-                        <Chip variant="caption" color="lime">
+                        <span className="font-code text-caption-2-medium text-status-lime-text">
                           {t.chipCommitted}
-                        </Chip>
+                        </span>
                       )}
                       {stage === "undone" && (
-                        <Chip variant="caption" color="purple">
+                        <span className="font-code text-caption-2-medium text-status-purple-text">
                           {t.chipRestored}
-                        </Chip>
+                        </span>
                       )}
                     </div>
                     <pre className="max-h-56 overflow-auto bg-background-full p-3 font-code text-caption-2-regular leading-5 text-text-secondary">
@@ -187,17 +198,17 @@ export function SelectiveUndoModal({
                 </div>
 
                 {/* Transactional Safety Proof */}
-                <div className="flex flex-wrap items-center gap-4 rounded-xl border border-separator-border bg-background-secondary-default/60 px-3.5 py-2 text-caption-1-regular text-text-secondary">
+                <div className="flex flex-wrap items-center gap-4 border-t border-separator-border pt-2.5 text-caption-2-regular text-text-secondary">
                   <span className="inline-flex items-center gap-1.5">
-                    <RiShieldCheckLine className="size-4 text-status-lime-text" aria-hidden />
+                    <RiShieldCheckLine className="size-3.5 text-status-lime-text" aria-hidden />
                     {t.proofToctou}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <RiCheckDoubleLine className="size-4 text-accent-500" aria-hidden />
+                    <RiCheckDoubleLine className="size-3.5 text-text-primary" aria-hidden />
                     {t.proofCasBackup}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <RiHistoryLine className="size-4 text-status-purple-text" aria-hidden />
+                    <RiHistoryLine className="size-3.5 text-status-purple-text" aria-hidden />
                     {t.proofUndoOfUndo}
                   </span>
                 </div>
@@ -205,12 +216,13 @@ export function SelectiveUndoModal({
             )}
           </ModalBody>
           <ModalFooter>
-            <Button variant="secondary" onClick={close}>
+            <Button variant="secondary" size="small" onClick={close}>
               {t.close}
             </Button>
             {result && result.plan.conflict_count === 0 && stage === "dry_run" && (
               <Button
                 variant="primary"
+                size="small"
                 leadingIcon={RiCheckDoubleLine}
                 onClick={() => setStage("committed")}
               >
@@ -220,6 +232,7 @@ export function SelectiveUndoModal({
             {stage === "committed" && (
               <Button
                 variant="secondary"
+                size="small"
                 leadingIcon={RiHistoryLine}
                 onClick={() => setStage("undone")}
               >

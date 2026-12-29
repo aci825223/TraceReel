@@ -1,8 +1,32 @@
 @import "./globals.css";
 
+/*
+ * TraceReel Studio Theme Override (BoardUI semantic token layer)
+ * Replaces loud generic SaaS blue with a restrained Linear / Zed / Orca
+ * monochrome-first studio ink palette + surgical single accent.
+ */
 :root {
   --font-inter: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Refined studio ink-slate accent ramp (literal OKLCH per BoardUI theming guide) */
+  --color-accent-50: oklch(0.97 0.008 260);
+  --color-accent-100: oklch(0.93 0.016 260);
+  --color-accent-200: oklch(0.86 0.028 260);
+  --color-accent-300: oklch(0.75 0.045 260);
+  --color-accent-400: oklch(0.60 0.065 260);
+  --color-accent-500: oklch(0.45 0.075 260);
+  --color-accent-600: oklch(0.36 0.068 260);
+  --color-accent-700: oklch(0.28 0.055 260);
+  --color-accent-800: oklch(0.22 0.040 260);
+  --color-accent-900: oklch(0.17 0.028 260);
+  --color-accent-950: oklch(0.13 0.018 260);
+}
+
+.dark {
+  --color-accent-400: oklch(0.72 0.085 260);
+  --color-accent-500: oklch(0.62 0.095 260);
+  --color-accent-600: oklch(0.54 0.090 260);
 }
 
 html,
@@ -11,13 +35,14 @@ body,
   height: 100%;
   overflow: hidden;
   font-family: var(--font-inter);
+  -webkit-font-smoothing: antialiased;
 }
 
 .font-code {
   font-family: var(--font-mono-code);
 }
 
-/* Subtle semantic scrollbars that follow BoardUI light/dark tokens */
+/* Hairline desktop scrollbars */
 *::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -28,7 +53,7 @@ body,
 }
 
 *::-webkit-scrollbar-thumb {
-  background: var(--color-border-button-default);
+  background: var(--color-separator-border);
   border-radius: 9999px;
 }
 

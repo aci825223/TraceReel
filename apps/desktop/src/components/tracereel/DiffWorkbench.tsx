@@ -1,8 +1,6 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { RiFileCodeLine, RiGitCommitLine, RiHistoryLine } from "@remixicon/react";
-import { Chip } from "@/components/base/badges/chip";
-import { Counter } from "@/components/base/badges/counter";
-import { Button } from "@/components/base/buttons/button";
+import { ToolbarButton } from "@/components/tracereel/ToolbarButton";
 import { shortPath } from "@/lib/format";
 import { localizedFileChangeKind, useI18n } from "@/lib/i18n";
 import type { TraceEvent } from "@/types/trace";
@@ -24,7 +22,7 @@ interface FileDeltaRef {
   unifiedDiff: string | null;
 }
 
-export function DiffWorkbench({
+export const DiffWorkbench = memo(function DiffWorkbench({
   events,
   activeIndex,
   touchedFiles,
@@ -72,39 +70,47 @@ export function DiffWorkbench({
   }, [activeDelta]);
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-separator-border bg-background-primary-default">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-separator-border px-3.5 py-2.5">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background-primary-default">
+      {/* Unified Diff Header */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator-border px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <RiFileCodeLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden />
-          <span className="truncate text-caption-1-semibold text-text-primary">
+          <RiFileCodeLine
+            className="size-3.5 shrink-0 text-foreground-icon-tertiary"
+            aria-hidden
+          />
+          <span className="truncate font-code text-caption-1-medium text-text-primary">
             {activeDelta ? shortPath(activeDelta.path) : t.diffDefaultTitle}
           </span>
           {activeDelta && (
-            <Chip variant="caption" color={activeDelta.changeKind === "deleted" ? "rose" : "lime"}>
+            <span
+              className={cx(
+                "shrink-0 font-code text-caption-2-medium",
+                activeDelta.changeKind === "deleted"
+                  ? "text-status-rose-text"
+                  : "text-status-lime-text"
+              )}
+            >
               #{activeDelta.seq} · {localizedFileChangeKind(activeDelta.changeKind, locale)}
-            </Chip>
+            </span>
           )}
         </div>
 
-        <Button
-          variant="secondary"
-          size="xs"
-          leadingIcon={RiHistoryLine}
+        <ToolbarButton
+          tone="outline"
+          icon={RiHistoryLine}
           onClick={() => onOpenSelectiveUndo(activeDelta?.path)}
         >
           {t.selectiveUndoDryRun}
-        </Button>
+        </ToolbarButton>
       </div>
 
-      {/* Touched Files Quick Strip */}
+      {/* File Tabs Strip */}
       {touchedFiles.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-separator-border bg-background-secondary-default/50 px-3 py-2">
-          <span className="shrink-0 text-caption-2-medium text-text-tertiary">
-            {t.filesStripLabel}
+        <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-separator-border bg-background-secondary-default/40 px-3">
+          <span className="mr-1 shrink-0 font-code text-caption-2-regular text-text-tertiary tabular-nums">
+            {t.filesStripLabel} ({touchedFiles.length})
           </span>
-          <Counter>{touchedFiles.length}</Counter>
-          {touchedFiles.slice(0, 16).map((filePath) => {
+          {touchedFiles.slice(0, 18).map((filePath) => {
             const firstMatch = fileDeltas.find(
               (d) => d.path.replace(/\\/g, "/") === filePath
             );
@@ -118,10 +124,10 @@ export function DiffWorkbench({
                   if (firstMatch) onSelectIndex(firstMatch.eventIndex);
                 }}
                 className={cx(
-                  "shrink-0 cursor-pointer rounded-md border px-2 py-0.5 font-code text-caption-2-medium transition-colors duration-150",
+                  "h-6 shrink-0 cursor-pointer rounded-md px-2 font-code text-caption-2-medium transition-colors duration-150",
                   isCurrent
-                    ? "border-accent-500/40 bg-background-primary-default text-text-primary shadow-2xs"
-                    : "border-transparent bg-background-tertiary-default/60 text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
+                    ? "bg-background-primary-default text-text-primary ring-1 ring-inset ring-separator-border"
+                    : "text-text-secondary hover:bg-background-tertiary-default/60 hover:text-text-primary"
                 )}
               >
                 {filePath.split("/").pop() || filePath}
@@ -131,8 +137,8 @@ export function DiffWorkbench({
         </div>
       )}
 
-      {/* Diff Viewport */}
-      <div className="flex-1 overflow-auto bg-background-full p-2.5 font-code text-caption-1-regular">
+      {/* Code Diff Viewport */}
+      <div className="flex-1 overflow-auto bg-background-full py-2 font-code text-caption-1-regular">
         {activeDelta && diffLines.length > 0 ? (
           <div className="flex flex-col">
             {diffLines.map((line, i) => {
@@ -143,14 +149,14 @@ export function DiffWorkbench({
                 <div
                   key={i}
                   className={cx(
-                    "flex gap-3 whitespace-pre px-2 py-0.5 leading-5",
-                    isAdd && "bg-status-lime-background/55 text-status-lime-text",
-                    isDel && "bg-status-rose-background/55 text-status-rose-text",
-                    isHunk && "mt-1 rounded-sm bg-status-blue-background/60 text-status-blue-text",
+                    "flex gap-3 whitespace-pre px-3 py-px leading-5",
+                    isAdd && "bg-status-lime-background/40 text-status-lime-text",
+                    isDel && "bg-status-rose-background/40 text-status-rose-text",
+                    isHunk && "my-1 bg-background-secondary-default text-text-secondary",
                     !isAdd && !isDel && !isHunk && "text-text-secondary"
                   )}
                 >
-                  <span className="w-8 shrink-0 select-none text-right text-caption-2-regular text-text-tertiary">
+                  <span className="w-8 shrink-0 select-none text-right text-caption-2-regular text-text-tertiary tabular-nums">
                     {i + 1}
                   </span>
                   <span className="min-w-0 flex-1">{line || " "}</span>
@@ -158,15 +164,15 @@ export function DiffWorkbench({
               );
             })}
             {totalLineCount > diffLines.length && (
-              <div className="mt-2 rounded-lg border border-separator-border bg-background-secondary-default px-3 py-2 text-caption-2-regular text-text-tertiary">
+              <div className="mx-3 mt-2 rounded-md border border-separator-border bg-background-secondary-default px-3 py-1.5 text-caption-2-regular text-text-tertiary">
                 {t.truncatedDiffLines(totalLineCount - diffLines.length)}
               </div>
             )}
           </div>
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center">
-            <div className="flex size-10 items-center justify-center rounded-2xl bg-background-secondary-default text-foreground-icon-secondary">
-              <RiGitCommitLine className="size-5" aria-hidden />
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+            <div className="flex size-9 items-center justify-center rounded-lg border border-separator-border bg-background-secondary-default text-foreground-icon-tertiary">
+              <RiGitCommitLine className="size-4" aria-hidden />
             </div>
             <div>
               <p className="text-body-2-medium text-text-primary">
@@ -176,17 +182,17 @@ export function DiffWorkbench({
                 {t.noInlineDiffHint}
               </p>
             </div>
-            <Button
-              variant="primary"
-              size="small"
-              leadingIcon={RiHistoryLine}
+            <ToolbarButton
+              tone="solid"
+              icon={RiHistoryLine}
               onClick={() => onOpenSelectiveUndo(activeDelta?.path)}
+              className="h-8 px-3"
             >
               {t.testMergeEngineBtn}
-            </Button>
+            </ToolbarButton>
           </div>
         )}
       </div>
     </section>
   );
-}
+});
