@@ -1,6 +1,7 @@
 import type {
   AgentKind,
   ExportHtmlResult,
+  HunkChoice,
   LoadedSessionPayload,
   RevisionWithDiff,
   RollbackPlan,
@@ -138,6 +139,33 @@ export async function exportSessionHtml(
 
 export async function openExportedFile(path: string): Promise<void> {
   return tauriInvoke<void>("open_exported_file", { path });
+}
+
+export async function pickWorkspaceFolder(initialDir?: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<string | null>("pick_workspace_folder", {
+    initialDir: initialDir ?? null,
+  });
+}
+
+export async function planMultiRevisionUndo(
+  workspaceRoot: string,
+  revIds: string[]
+): Promise<RollbackPlan> {
+  return tauriInvoke<RollbackPlan>("plan_multi_revision_undo", {
+    workspaceRoot,
+    revIds,
+  });
+}
+
+export async function resolveAndApplyRollback(
+  plan: RollbackPlan,
+  choices: Record<string, HunkChoice>
+): Promise<RollbackTransaction> {
+  return tauriInvoke<RollbackTransaction>("resolve_and_apply_rollback", {
+    plan,
+    choices,
+  });
 }
 
 // Rich fallback preview when opened in plain Vite browser (`pnpm dev`) outside Tauri WebView.
@@ -493,6 +521,16 @@ function buildBrowserPreviewSandboxDemo(
           warning: simulateConflict
             ? "Overlapping edits occurred after this step; resolve conflict hunks before applying."
             : null,
+          conflict_hunks: simulateConflict
+            ? [
+                {
+                  hunk_id: `${fileName}::hunk-0`,
+                  start_line: 8,
+                  ours_text: "  return Math.floor(1000 / Math.min(fps, 24));",
+                  theirs_text: "  return 1000 / Math.max(fps, 30);",
+                },
+              ]
+            : [],
         },
       ],
     },

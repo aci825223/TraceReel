@@ -9,13 +9,16 @@ import {
   RiPlayFill,
   RiPulseLine,
   RiRecordCircleLine,
+  RiSearchLine,
   RiSkipBackLine,
   RiSkipForwardLine,
+  RiToolsLine,
   RiZoomInLine,
   RiZoomOutLine,
 } from "@remixicon/react";
 import { Kbd } from "@/components/base/kbd/kbd";
 import { Spinner } from "@/components/base/spinner/spinner";
+import { CommandPaletteModal } from "@/components/tracereel/CommandPaletteModal";
 import {
   DiffWorkbench,
   type RealUndoTarget,
@@ -81,6 +84,7 @@ export function App() {
   const [undoFileHint, setUndoFileHint] = useState<string | undefined>(undefined);
   const [realUndoTarget, setRealUndoTarget] = useState<RealUndoTarget | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [liveTailEnabled, setLiveTailEnabled] = useState(false);
 
   // Live Shadow FS Watcher state
@@ -115,7 +119,6 @@ export function App() {
     });
   }, [fetchSessions]);
 
-  // Refresh live captured revisions while watcher is active or when viewing Live tab
   const refreshLiveRevisions = useCallback(async (targetRoot: string) => {
     if (!targetRoot.trim()) return;
     try {
@@ -179,7 +182,6 @@ export function App() {
     setIsPlaying(false);
     setZoom(1);
 
-    // Pre-fill watchPath with a real subfolder workspace when not actively watching
     if (
       !watchStatus?.active &&
       selectedSummary.workspace_root &&
@@ -216,7 +218,7 @@ export function App() {
   const fusionSummary = loaded?.fusion ?? null;
   const fusionWorkspace = loaded?.fusion_workspace ?? null;
 
-  // Live Session Tail (auto-refresh active session + fused CAS revisions every 1.8s without flicker)
+  // Live Session Tail
   useEffect(() => {
     if (!liveTailEnabled || !selectedSummary) return;
     let cancelled = false;
@@ -239,14 +241,13 @@ export function App() {
           if (prevLen === nextLen && prevLast === nextLast && prevFused === nextFused) {
             return prev;
           }
-          // If user was parked at the tail, follow new events smoothly
           setActiveIndex((curIdx) =>
             curIdx >= Math.max(0, prevLen - 2) && nextLen > 0 ? nextLen - 1 : curIdx
           );
           return nextPayload;
         });
       } catch {
-        // ignore transient read lock during live write
+        // ignore transient read lock
       }
     };
 
@@ -302,8 +303,14 @@ export function App() {
     }
   }, [activeIndex, events]);
 
+  // Global keyboard shortcuts (including Ctrl+K Command Palette)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((v) => !v);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -313,7 +320,7 @@ export function App() {
       ) {
         return;
       }
-      if (undoModalOpen) return;
+      if (undoModalOpen || exportModalOpen || commandOpen) return;
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -334,7 +341,14 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [events.length, jumpToNextError, jumpToNextFileDelta, undoModalOpen]);
+  }, [
+    commandOpen,
+    events.length,
+    exportModalOpen,
+    jumpToNextError,
+    jumpToNextFileDelta,
+    undoModalOpen,
+  ]);
 
   const selectedKey = selectedSummary
     ? `${selectedSummary.agent}:${selectedSummary.session_id}`
@@ -348,9 +362,22 @@ export function App() {
 
   const openRealUndo = useCallback((target: RealUndoTarget) => {
     setRealUndoTarget(target);
-    setUndoFileHint(target.relativePath);
+    setUndoFileHint(target.label);
     setUndoModalOpen(true);
   }, []);
+
+  const openRealSingleRevUndo = useCallback(
+    (target: { workspaceRoot: string; revId: string; relativePath: string }) => {
+      setRealUndoTarget({
+        workspaceRoot: target.workspaceRoot,
+        revIds: [target.revId],
+        label: target.relativePath,
+      });
+      setUndoFileHint(target.relativePath);
+      setUndoModalOpen(true);
+    },
+    []
+  );
 
   const handleSelectTimelineIndex = useCallback((idx: number) => {
     setIsPlaying(false);
@@ -364,8 +391,8 @@ export function App() {
   const isWatching = Boolean(watchStatus?.active);
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background-full text-text-primary">
-      {/* Left T3/Orca Workspace Session Navigator */}
+    <div className="tr-shell flex h-screen w-screen overflow-hidden text-text-primary">
+      {/* Dual-Rail Left Navigation (48px Tactile Icon Rail + 256px Workspace Tree) */}
       <SessionSidebar
         sessions={sessions}
         selectedKey={selectedKey}
@@ -373,17 +400,22 @@ export function App() {
         searchQuery={searchQuery}
         isLoading={loadingSessions}
         isLiveTauri={isLiveTauri}
+        isWatching={isWatching}
+        activeRightTab={diffTab}
         onSelectSession={setSelectedSummary}
         onAgentFilterChange={setAgentFilter}
         onSearchChange={setSearchQuery}
         onRefresh={handleRefreshSessions}
+        onOpenCommandPalette={() => setCommandOpen(true)}
+        onOpenExportModal={() => setExportModalOpen(true)}
+        onSwitchRightTab={setDiffTab}
       />
 
-      {/* Right Edge-to-Edge Studio Workbench */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background-primary-default">
-        {/* 44px Unified Titlebar / Session Telemetry Strip */}
-        <header className="flex h-11 shrink-0 items-center justify-between gap-4 border-b border-separator-border px-4">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      {/* Right Column: Global Top Chrome + Floating Elevated Tactile Workspace Sheet */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Tessera-Style 46px Global Header with Centered Command Pill */}
+        <header className="flex h-11.5 shrink-0 items-center justify-between gap-4 px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             {selectedSummary && (
               <span
                 title={agentLabel(selectedSummary.agent)}
@@ -393,11 +425,11 @@ export function App() {
                 )}
               />
             )}
-            <h1 className="min-w-0 max-w-md text-body-2-semibold text-text-primary">
+            <h1 className="min-w-0 max-w-xs text-body-2-semibold text-text-primary">
               <HoverMarqueeText text={selectedSummary?.title || t.selectSessionPrompt} />
             </h1>
             {selectedSummary && (
-              <span className="hidden truncate font-code text-caption-2-regular text-text-tertiary md:inline">
+              <span className="hidden truncate font-code text-caption-2-regular text-text-tertiary xl:inline">
                 {agentLabel(selectedSummary.agent)}
                 {selectedSummary.workspace_root
                   ? ` · ${shortPath(selectedSummary.workspace_root)}`
@@ -407,48 +439,31 @@ export function App() {
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {causalGraph && (
-              <div className="mr-1 hidden items-center gap-3 font-code text-caption-2-regular text-text-secondary tabular-nums xl:flex">
-                <span className="inline-flex items-center gap-1">
-                  <RiGitBranchLine className="size-3.5 text-text-tertiary" aria-hidden />
-                  {t.causalEdges(causalGraph.edges.length)}
-                </span>
-                <span>{t.toolsCount(causalGraph.tool_call_count)}</span>
-                <span
-                  className={
-                    causalGraph.error_count > 0 ? "text-status-rose-text" : "text-text-tertiary"
-                  }
-                >
-                  {t.errorsCount(causalGraph.error_count)}
-                </span>
-                <span className="text-status-lime-text">
-                  {t.filesCount(causalGraph.touched_files.length)}
-                </span>
-                {fusionSummary && fusionSummary.fused_count > 0 && (
-                  <span className="text-status-purple-text">
-                    {t.fusedBadge(fusionSummary.fused_count)}
-                  </span>
-                )}
-                {selectedSummary && totalTokens(selectedSummary.token_usage) > 0 && (
-                  <span className="text-text-tertiary">
-                    {t.tokensLabel(formatCompactNumber(totalTokens(selectedSummary.token_usage)))}
-                  </span>
-                )}
-              </div>
-            )}
+          {/* Centered Tactile Command Palette Trigger */}
+          <button
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            className="tr-card hidden h-7.5 w-72 cursor-pointer items-center justify-between rounded-lg border border-separator-border px-2.5 text-caption-1-regular text-text-tertiary transition-colors hover:border-border-button-hover hover:text-text-secondary md:flex"
+          >
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <RiSearchLine className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{t.globalSearchPlaceholder}</span>
+            </span>
+            <Kbd>Ctrl K</Kbd>
+          </button>
 
+          {/* Right Global Actions */}
+          <div className="flex shrink-0 items-center gap-1.5">
             <ToolbarButton
               tone="outline"
               icon={RiRecordCircleLine}
               onClick={() => setDiffTab("live")}
               className={cx(
+                "tr-card",
                 isWatching && "border-status-rose-text/40 text-status-rose-text"
               )}
             >
-              {isWatching
-                ? t.recordingActive(liveRevisions.length)
-                : t.startRecording}
+              {isWatching ? t.recordingActive(liveRevisions.length) : t.startRecording}
             </ToolbarButton>
 
             <ToolbarButton
@@ -456,6 +471,7 @@ export function App() {
               icon={RiFileDownloadLine}
               disabled={!selectedSummary}
               onClick={() => setExportModalOpen(true)}
+              className="tr-card"
             >
               {t.exportHtmlBtn}
             </ToolbarButton>
@@ -470,167 +486,198 @@ export function App() {
           </div>
         </header>
 
-        {/* 38px Strictly Uniform Monochrome NLE Transport Strip */}
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator-border bg-background-secondary-default/40 px-3">
-          <div className="flex items-center gap-1">
-            <ToolbarButton
-              iconOnly
-              icon={RiSkipBackLine}
-              aria-label={t.prevEvent}
-              title={t.prevEvent}
-              disabled={events.length === 0 || activeIndex === 0}
-              onClick={() => {
-                setIsPlaying(false);
-                setActiveIndex((i) => Math.max(0, i - 1));
-              }}
-            />
-            <ToolbarButton
-              tone="solid"
-              icon={isPlaying ? RiPauseFill : RiPlayFill}
-              disabled={events.length <= 1}
-              onClick={() => setIsPlaying((p) => !p)}
-            >
-              {isPlaying ? t.pause : t.play}
-            </ToolbarButton>
-            <ToolbarButton
-              iconOnly
-              icon={RiSkipForwardLine}
-              aria-label={t.nextEvent}
-              title={t.nextEvent}
-              disabled={events.length === 0 || activeIndex >= events.length - 1}
-              onClick={() => {
-                setIsPlaying(false);
-                setActiveIndex((i) => Math.min(events.length - 1, i + 1));
-              }}
-            />
-            <ToolbarButton
-              onClick={() => setSpeedIdx((i) => (i + 1) % PLAYBACK_SPEEDS.length)}
-              className="font-code tabular-nums"
-            >
-              {PLAYBACK_SPEEDS[speedIdx]}x
-            </ToolbarButton>
+        {/* Floating Elevated Inner Workspace Sheet (Video 00:08–00:09 Tactile Surface!) */}
+        <main className="tr-sheet mx-2.5 mb-2.5 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-separator-border">
+          {/* Tessera Chromatic Micro-Icon Telemetry Strip + Compact NLE Transport */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator-border px-3.5 py-2">
+            {/* 4 Chromatic Micro-Icon KPI Tiles */}
+            <div className="flex flex-wrap items-center gap-2">
+              <KpiMicroPill
+                icon={RiGitBranchLine}
+                iconBg="bg-status-blue-background text-status-blue-text"
+                label={t.kpiCausalTitle}
+                value={causalGraph?.edges.length ?? 0}
+                extra={
+                  fusionSummary && fusionSummary.fused_count > 0
+                    ? t.fusedBadge(fusionSummary.fused_count)
+                    : undefined
+                }
+              />
+              <KpiMicroPill
+                icon={RiToolsLine}
+                iconBg="bg-status-orange-background text-status-orange-text"
+                label={t.kpiToolsTitle}
+                value={causalGraph?.tool_call_count ?? 0}
+                extra={
+                  selectedSummary && totalTokens(selectedSummary.token_usage) > 0
+                    ? formatCompactNumber(totalTokens(selectedSummary.token_usage)) + " tok"
+                    : undefined
+                }
+              />
+              <KpiMicroPill
+                icon={RiBugLine}
+                iconBg="bg-status-rose-background text-status-rose-text"
+                label={t.kpiErrorsTitle}
+                value={causalGraph?.error_count ?? 0}
+                onClick={causalGraph && causalGraph.error_count > 0 ? jumpToNextError : undefined}
+              />
+              <KpiMicroPill
+                icon={RiFileEditLine}
+                iconBg="bg-status-lime-background text-status-lime-text"
+                label={t.kpiFilesTitle}
+                value={causalGraph?.touched_files.length ?? 0}
+                onClick={
+                  causalGraph && causalGraph.touched_files.length > 0
+                    ? jumpToNextFileDelta
+                    : undefined
+                }
+              />
+            </div>
 
-            <span className="mx-1.5 h-4 w-px bg-separator-border" aria-hidden />
+            {/* Integrated Compact NLE Transport Controls */}
+            <div className="flex items-center gap-1">
+              <ToolbarButton
+                iconOnly
+                icon={RiSkipBackLine}
+                aria-label={t.prevEvent}
+                title={t.prevEvent}
+                disabled={events.length === 0 || activeIndex === 0}
+                onClick={() => {
+                  setIsPlaying(false);
+                  setActiveIndex((i) => Math.max(0, i - 1));
+                }}
+              />
+              <ToolbarButton
+                tone="solid"
+                icon={isPlaying ? RiPauseFill : RiPlayFill}
+                disabled={events.length <= 1}
+                onClick={() => setIsPlaying((p) => !p)}
+              >
+                {isPlaying ? t.pause : t.play}
+              </ToolbarButton>
+              <ToolbarButton
+                iconOnly
+                icon={RiSkipForwardLine}
+                aria-label={t.nextEvent}
+                title={t.nextEvent}
+                disabled={events.length === 0 || activeIndex >= events.length - 1}
+                onClick={() => {
+                  setIsPlaying(false);
+                  setActiveIndex((i) => Math.min(events.length - 1, i + 1));
+                }}
+              />
+              <ToolbarButton
+                onClick={() => setSpeedIdx((i) => (i + 1) % PLAYBACK_SPEEDS.length)}
+                className="font-code tabular-nums"
+              >
+                {PLAYBACK_SPEEDS[speedIdx]}x
+              </ToolbarButton>
 
-            <ToolbarButton
-              icon={RiBugLine}
-              disabled={!causalGraph || causalGraph.error_count === 0}
-              onClick={jumpToNextError}
-            >
-              {t.nextError}
-            </ToolbarButton>
-            <ToolbarButton
-              icon={RiFileEditLine}
-              disabled={!causalGraph || causalGraph.touched_files.length === 0}
-              onClick={jumpToNextFileDelta}
-            >
-              {t.nextFileEdit}
-            </ToolbarButton>
+              <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden />
 
-            <span className="mx-1.5 h-4 w-px bg-separator-border" aria-hidden />
+              <ToolbarButton
+                icon={RiPulseLine}
+                active={liveTailEnabled}
+                onClick={() => setLiveTailEnabled((v) => !v)}
+                className={cx(liveTailEnabled && "text-status-lime-text")}
+              >
+                {liveTailEnabled ? t.liveTailOn : t.liveTailOff}
+              </ToolbarButton>
 
-            <ToolbarButton
-              icon={RiPulseLine}
-              active={liveTailEnabled}
-              onClick={() => setLiveTailEnabled((v) => !v)}
-              className={cx(liveTailEnabled && "text-status-lime-text")}
-            >
-              {liveTailEnabled ? t.liveTailOn : t.liveTailOff}
-            </ToolbarButton>
+              <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden />
+
+              <span className="font-code text-caption-2-medium text-text-secondary tabular-nums">
+                {events.length > 0 ? t.frameCounter(activeIndex + 1, events.length) : t.noEvents}
+              </span>
+
+              <ToolbarButton
+                iconOnly
+                icon={RiZoomOutLine}
+                aria-label={t.zoomOut}
+                title={t.zoomOut}
+                disabled={zoom <= 1}
+                onClick={() => setZoom((z) => Math.max(1, Number((z / 1.4).toFixed(2))))}
+              />
+              <span className="w-8 text-center font-code text-caption-2-medium text-text-tertiary tabular-nums">
+                {zoom.toFixed(1)}x
+              </span>
+              <ToolbarButton
+                iconOnly
+                icon={RiZoomInLine}
+                aria-label={t.zoomIn}
+                title={t.zoomIn}
+                disabled={zoom >= 12}
+                onClick={() => setZoom((z) => Math.min(12, Number((z * 1.4).toFixed(2))))}
+              />
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <span className="font-code text-caption-1-medium text-text-secondary tabular-nums">
-              {events.length > 0 ? t.frameCounter(activeIndex + 1, events.length) : t.noEvents}
-            </span>
-            <span className="hidden items-center gap-1 pl-1 text-caption-2-regular text-text-tertiary lg:inline-flex">
-              <Kbd>Space</Kbd>
-              <Kbd>←</Kbd>
-              <Kbd>→</Kbd>
-            </span>
-
-            <span className="mx-1.5 h-4 w-px bg-separator-border" aria-hidden />
-
-            <ToolbarButton
-              iconOnly
-              icon={RiZoomOutLine}
-              aria-label={t.zoomOut}
-              title={t.zoomOut}
-              disabled={zoom <= 1}
-              onClick={() => setZoom((z) => Math.max(1, Number((z / 1.4).toFixed(2))))}
+          {/* 120fps Precision Canvas Timeline */}
+          {loadingTimeline ? (
+            <div className="tr-hatch flex h-[162px] shrink-0 items-center justify-center gap-2 border-b border-separator-border text-caption-1-medium text-text-secondary">
+              <Spinner size="sm" />
+              <span>{t.loadingTimeline}</span>
+            </div>
+          ) : loadError ? (
+            <div className="flex h-[162px] shrink-0 items-center justify-center border-b border-separator-border bg-status-rose-background/30 p-4 text-caption-1-medium text-status-rose-text">
+              {t.loadFailed(loadError)}
+            </div>
+          ) : (
+            <TimelineCanvas
+              events={events}
+              causalGraph={causalGraph}
+              activeIndex={activeIndex}
+              isPlaying={isPlaying}
+              zoom={zoom}
+              onSelectIndex={handleSelectTimelineIndex}
+              onZoomChange={setZoom}
             />
-            <span className="w-9 text-center font-code text-caption-2-medium text-text-secondary tabular-nums">
-              {zoom.toFixed(1)}x
-            </span>
-            <ToolbarButton
-              iconOnly
-              icon={RiZoomInLine}
-              aria-label={t.zoomIn}
-              title={t.zoomIn}
-              disabled={zoom >= 12}
-              onClick={() => setZoom((z) => Math.min(12, Number((z * 1.4).toFixed(2))))}
+          )}
+
+          {/* Bottom 50/50 Split Workbench inside Elevated Sheet */}
+          <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-separator-border lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0">
+            <EventInspector
+              events={events}
+              causalGraph={causalGraph}
+              activeIndex={activeIndex}
+              isPlaying={isPlaying}
+              startMs={startMs}
+              fusionWorkspace={fusionWorkspace}
+              onSelectIndex={handleSelectTimelineIndex}
+              onOpenSelectiveUndo={openSelectiveUndo}
+              onOpenRealUndo={openRealSingleRevUndo}
+            />
+
+            <DiffWorkbench
+              events={events}
+              activeIndex={activeIndex}
+              touchedFiles={causalGraph?.touched_files ?? []}
+              activeTab={diffTab}
+              onTabChange={setDiffTab}
+              watchPath={watchPath}
+              onWatchPathChange={setWatchPath}
+              watchStatus={watchStatus}
+              watchError={watchError}
+              watchBusy={watchBusy}
+              liveRevisions={liveRevisions}
+              onStartWatch={() => void handleStartWatch()}
+              onStopWatch={() => void handleStopWatch()}
+              onSelectIndex={handleSelectTimelineIndex}
+              onOpenSelectiveUndo={openSelectiveUndo}
+              onOpenRealUndo={openRealUndo}
             />
           </div>
-        </div>
+        </main>
+      </div>
 
-        {/* Edge-to-Edge Precision Canvas Timeline */}
-        {loadingTimeline ? (
-          <div className="flex h-[162px] shrink-0 items-center justify-center gap-2 border-b border-separator-border bg-background-full text-caption-1-medium text-text-secondary">
-            <Spinner size="sm" />
-            <span>{t.loadingTimeline}</span>
-          </div>
-        ) : loadError ? (
-          <div className="flex h-[162px] shrink-0 items-center justify-center border-b border-separator-border bg-status-rose-background/30 p-4 text-caption-1-medium text-status-rose-text">
-            {t.loadFailed(loadError)}
-          </div>
-        ) : (
-          <TimelineCanvas
-            events={events}
-            causalGraph={causalGraph}
-            activeIndex={activeIndex}
-            isPlaying={isPlaying}
-            zoom={zoom}
-            onSelectIndex={handleSelectTimelineIndex}
-            onZoomChange={setZoom}
-          />
-        )}
+      {/* Modals */}
+      <CommandPaletteModal
+        isOpen={commandOpen}
+        sessions={sessions}
+        onOpenChange={setCommandOpen}
+        onSelectSession={setSelectedSummary}
+      />
 
-        {/* Bottom 50/50 Hairline Split Workbench */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-separator-border lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0">
-          <EventInspector
-            events={events}
-            causalGraph={causalGraph}
-            activeIndex={activeIndex}
-            isPlaying={isPlaying}
-            startMs={startMs}
-            fusionWorkspace={fusionWorkspace}
-            onSelectIndex={handleSelectTimelineIndex}
-            onOpenSelectiveUndo={openSelectiveUndo}
-            onOpenRealUndo={openRealUndo}
-          />
-
-          <DiffWorkbench
-            events={events}
-            activeIndex={activeIndex}
-            touchedFiles={causalGraph?.touched_files ?? []}
-            activeTab={diffTab}
-            onTabChange={setDiffTab}
-            watchPath={watchPath}
-            onWatchPathChange={setWatchPath}
-            watchStatus={watchStatus}
-            watchError={watchError}
-            watchBusy={watchBusy}
-            liveRevisions={liveRevisions}
-            onStartWatch={() => void handleStartWatch()}
-            onStopWatch={() => void handleStopWatch()}
-            onSelectIndex={handleSelectTimelineIndex}
-            onOpenSelectiveUndo={openSelectiveUndo}
-            onOpenRealUndo={openRealUndo}
-          />
-        </div>
-      </main>
-
-      {/* Selective Step Undo Modal (Supports BOTH Real Workspace & Sandbox Demo) */}
       <SelectiveUndoModal
         isOpen={undoModalOpen}
         fileHint={undoFileHint}
@@ -642,12 +689,57 @@ export function App() {
         }}
       />
 
-      {/* Redacted Standalone Interactive HTML Export Modal */}
       <ExportHtmlModal
         isOpen={exportModalOpen}
         session={selectedSummary}
         onOpenChange={setExportModalOpen}
       />
     </div>
+  );
+}
+
+function KpiMicroPill({
+  icon: Icon,
+  iconBg,
+  label,
+  value,
+  extra,
+  onClick,
+}: {
+  icon: typeof RiBugLine;
+  iconBg: string;
+  label: string;
+  value: number;
+  extra?: string;
+  onClick?: () => void;
+}) {
+  const Tag = onClick ? "button" : "div";
+  return (
+    <Tag
+      type={onClick ? "button" : undefined}
+      onClick={onClick}
+      className={cx(
+        "inline-flex items-center gap-2 rounded-xl border border-separator-border/80 bg-background-secondary-default/45 px-2.5 py-1.5 text-left transition-colors duration-150",
+        onClick && "cursor-pointer hover:border-border-button-hover hover:bg-background-secondary-hover"
+      )}
+    >
+      <span
+        className={cx(
+          "flex size-6 shrink-0 items-center justify-center rounded-lg",
+          iconBg
+        )}
+      >
+        <Icon className="size-3.5" aria-hidden />
+      </span>
+      <span className="flex items-baseline gap-1.5">
+        <span className="font-code text-body-2-semibold text-text-primary tabular-nums">
+          {value}
+        </span>
+        <span className="text-caption-2-regular text-text-tertiary">{label}</span>
+        {extra && (
+          <span className="font-code text-caption-2-medium text-accent-500">{extra}</span>
+        )}
+      </span>
+    </Tag>
   );
 }

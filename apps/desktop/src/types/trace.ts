@@ -169,6 +169,15 @@ export type FilePlanStatus =
   | "conflict"
   | "no_op";
 
+export type HunkChoice = "keep_ours" | "take_theirs" | "keep_both";
+
+export interface ConflictHunk {
+  hunk_id: string;
+  start_line: number;
+  ours_text: string;
+  theirs_text: string;
+}
+
 export interface PlannedFileRollback {
   relative_path: string;
   status: FilePlanStatus;
@@ -176,6 +185,7 @@ export interface PlannedFileRollback {
   proposed_content: string | null;
   preview_diff: string | null;
   warning: string | null;
+  conflict_hunks?: ConflictHunk[];
 }
 
 export interface RollbackPlan {

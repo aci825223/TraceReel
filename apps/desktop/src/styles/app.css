@@ -1,32 +1,57 @@
 @import "./globals.css";
 
 /*
- * TraceReel Studio Theme Override (BoardUI semantic token layer)
- * Replaces loud generic SaaS blue with a restrained Linear / Zed / Orca
- * monochrome-first studio ink palette + surgical single accent.
+ * TraceReel v1.0-beta — Elevated Tactile Studio Theme (Tessera / Neo-Linear Craft)
+ * - Cool-mist soft outer canvas frame with crisp floating pure-white / obsidian workspace sheets.
+ * - 90% airy calm neutrals paired with surgical chromatic micro-icons & subtle tactile depth.
  */
 :root {
   --font-inter: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Refined studio ink-slate accent ramp (literal OKLCH per BoardUI theming guide) */
-  --color-accent-50: oklch(0.97 0.008 260);
-  --color-accent-100: oklch(0.93 0.016 260);
-  --color-accent-200: oklch(0.86 0.028 260);
-  --color-accent-300: oklch(0.75 0.045 260);
-  --color-accent-400: oklch(0.60 0.065 260);
-  --color-accent-500: oklch(0.45 0.075 260);
-  --color-accent-600: oklch(0.36 0.068 260);
-  --color-accent-700: oklch(0.28 0.055 260);
-  --color-accent-800: oklch(0.22 0.040 260);
-  --color-accent-900: oklch(0.17 0.028 260);
-  --color-accent-950: oklch(0.13 0.018 260);
+  /* Cool-mist outer chrome & tactile elevation tokens */
+  --tr-shell-bg: oklch(0.968 0.004 255);
+  --tr-sheet-bg: oklch(1 0 0);
+  --tr-sheet-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px rgba(15, 23, 42, 0.03);
+  --tr-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
+  --tr-hatch: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 6px,
+    rgba(15, 23, 42, 0.028) 6px,
+    rgba(15, 23, 42, 0.028) 7px
+  );
+
+  /* Crisp studio cobalt-indigo primary ramp */
+  --color-accent-50: oklch(0.97 0.014 258);
+  --color-accent-100: oklch(0.93 0.030 258);
+  --color-accent-200: oklch(0.86 0.055 258);
+  --color-accent-300: oklch(0.75 0.095 258);
+  --color-accent-400: oklch(0.62 0.145 258);
+  --color-accent-500: oklch(0.52 0.175 258);
+  --color-accent-600: oklch(0.45 0.165 258);
+  --color-accent-700: oklch(0.38 0.135 258);
+  --color-accent-800: oklch(0.30 0.100 258);
+  --color-accent-900: oklch(0.22 0.065 258);
+  --color-accent-950: oklch(0.16 0.040 258);
 }
 
 .dark {
-  --color-accent-400: oklch(0.72 0.085 260);
-  --color-accent-500: oklch(0.62 0.095 260);
-  --color-accent-600: oklch(0.54 0.090 260);
+  --tr-shell-bg: oklch(0.14 0.008 260);
+  --tr-sheet-bg: oklch(0.175 0.009 260);
+  --tr-sheet-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 10px 28px rgba(0, 0, 0, 0.35);
+  --tr-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --tr-hatch: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 6px,
+    rgba(255, 255, 255, 0.03) 6px,
+    rgba(255, 255, 255, 0.03) 7px
+  );
+
+  --color-accent-400: oklch(0.70 0.145 258);
+  --color-accent-500: oklch(0.62 0.165 258);
+  --color-accent-600: oklch(0.54 0.155 258);
 }
 
 html,
@@ -36,6 +61,25 @@ body,
   overflow: hidden;
   font-family: var(--font-inter);
   -webkit-font-smoothing: antialiased;
+  background: var(--tr-shell-bg);
+}
+
+.tr-shell {
+  background: var(--tr-shell-bg);
+}
+
+.tr-sheet {
+  background: var(--tr-sheet-bg);
+  box-shadow: var(--tr-sheet-shadow);
+}
+
+.tr-card {
+  background: var(--tr-sheet-bg);
+  box-shadow: var(--tr-card-shadow);
+}
+
+.tr-hatch {
+  background-image: var(--tr-hatch);
 }
 
 .font-code {

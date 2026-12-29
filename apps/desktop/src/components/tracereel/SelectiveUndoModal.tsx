@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   RiCheckDoubleLine,
   RiErrorWarningLine,
@@ -18,11 +18,15 @@ import { ToolbarButton } from "@/components/tracereel/ToolbarButton";
 import { useI18n } from "@/lib/i18n";
 import {
   applyRollback,
+  planMultiRevisionUndo,
   planRevisionUndo,
+  resolveAndApplyRollback,
   revertRollback,
   runSelectiveUndoSandboxDemo,
 } from "@/lib/ipc";
 import type {
+  ConflictHunk,
+  HunkChoice,
   RollbackPlan,
   RollbackTransaction,
   SandboxUndoDemoResult,
@@ -54,15 +58,20 @@ export function SelectiveUndoModal({
   const [realPlan, setRealPlan] = useState<RollbackPlan | null>(null);
   const [realTx, setRealTx] = useState<RollbackTransaction | null>(null);
   const [stage, setStage] = useState<"dry_run" | "committed" | "undone">("dry_run");
+  const [hunkChoices, setHunkChoices] = useState<Record<string, HunkChoice>>({});
 
   const runDryRun = async (targetMode: "clean" | "conflict") => {
     setLoading(true);
     setError(null);
     setStage("dry_run");
     setRealTx(null);
+    setHunkChoices({});
     try {
       if (realTarget) {
-        const plan = await planRevisionUndo(realTarget.workspaceRoot, realTarget.revId);
+        const plan =
+          realTarget.revIds.length > 1
+            ? await planMultiRevisionUndo(realTarget.workspaceRoot, realTarget.revIds)
+            : await planRevisionUndo(realTarget.workspaceRoot, realTarget.revIds[0]);
         setRealPlan(plan);
         setSandboxResult(null);
       } else {
@@ -85,14 +94,29 @@ export function SelectiveUndoModal({
       void runDryRun(mode);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, mode, fileHint, realTarget?.revId]);
+  }, [isOpen, mode, fileHint, realTarget?.revIds.join(",")]);
+
+  const activePlan = isRealMode ? realPlan : sandboxResult?.plan ?? null;
+  const primaryFile = activePlan?.files[0] ?? null;
+
+  const allConflictHunks = useMemo<ConflictHunk[]>(() => {
+    if (!activePlan) return [];
+    return activePlan.files.flatMap((f) => f.conflict_hunks ?? []);
+  }, [activePlan]);
+
+  const allHunksResolved =
+    allConflictHunks.length > 0 &&
+    allConflictHunks.every((h) => Boolean(hunkChoices[h.hunk_id]));
 
   const handleApplyReal = async () => {
     if (!realPlan) return;
     setLoading(true);
     setError(null);
     try {
-      const tx = await applyRollback(realPlan);
+      const tx =
+        realPlan.conflict_count > 0 && allHunksResolved
+          ? await resolveAndApplyRollback(realPlan, hunkChoices)
+          : await applyRollback(realPlan);
       setRealTx(tx);
       setStage("committed");
       onRealRollbackApplied?.();
@@ -119,8 +143,6 @@ export function SelectiveUndoModal({
     }
   };
 
-  const activePlan = isRealMode ? realPlan : sandboxResult?.plan ?? null;
-  const primaryFile = activePlan?.files[0] ?? null;
   const txLabel = isRealMode
     ? realTx?.tx_id ?? activePlan?.plan_id ?? ""
     : sandboxResult?.tx_committed.tx_id ?? "";
@@ -134,7 +156,6 @@ export function SelectiveUndoModal({
             description={isRealMode ? t.realModalDesc : t.modalDesc}
           />
           <ModalBody className="flex flex-col gap-3.5">
-            {/* Mode Switcher (Sandbox only) + Neutral Re-run */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               {!isRealMode ? (
                 <SegmentedControl
@@ -150,7 +171,7 @@ export function SelectiveUndoModal({
                 </SegmentedControl>
               ) : (
                 <span className="font-code text-caption-1-medium text-text-secondary">
-                  {realTarget?.workspaceRoot}
+                  {realTarget?.workspaceRoot} ({activePlan?.files.length ?? 0} files)
                 </span>
               )}
 
@@ -179,28 +200,29 @@ export function SelectiveUndoModal({
 
             {!loading && activePlan && primaryFile && (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator-border bg-background-secondary-default px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator-border bg-background-secondary-default px-3 py-2">
                   <div className="flex items-center gap-2.5">
                     <span
                       className={cx(
                         "size-2 shrink-0 rounded-full",
-                        primaryFile.status === "conflict"
+                        primaryFile.status === "conflict" && !allHunksResolved
                           ? "bg-status-rose-text"
                           : "bg-status-lime-text"
                       )}
                     />
                     <span className="font-code text-caption-1-semibold text-text-primary">
                       {primaryFile.relative_path}
+                      {activePlan.files.length > 1 ? ` (+${activePlan.files.length - 1})` : ""}
                     </span>
                     <span
                       className={cx(
                         "font-code text-caption-2-medium",
-                        primaryFile.status === "conflict"
+                        primaryFile.status === "conflict" && !allHunksResolved
                           ? "text-status-rose-text"
                           : "text-status-lime-text"
                       )}
                     >
-                      {primaryFile.status === "conflict"
+                      {primaryFile.status === "conflict" && !allHunksResolved
                         ? t.statusConflictBlocked
                         : t.statusCleanMerge}
                     </span>
@@ -210,16 +232,84 @@ export function SelectiveUndoModal({
                   </span>
                 </div>
 
-                {/* Status / Semantic Warning Banner */}
+                {/* Interactive Conflict Hunk Picker */}
+                {allConflictHunks.length > 0 && stage === "dry_run" && (
+                  <div className="flex flex-col gap-2.5">
+                    {allConflictHunks.map((hunk) => {
+                      const chosen = hunkChoices[hunk.hunk_id];
+                      return (
+                        <div
+                          key={hunk.hunk_id}
+                          className="overflow-hidden rounded-xl border border-status-rose-text/30 bg-background-primary-default"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator-border bg-status-rose-background/25 px-3 py-1.5">
+                            <span className="font-code text-caption-2-semibold text-status-rose-text">
+                              {t.conflictHunkTitle(hunk.start_line)}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {(
+                                [
+                                  ["keep_ours", t.choiceKeepOurs],
+                                  ["take_theirs", t.choiceTakeTheirs],
+                                  ["keep_both", t.choiceKeepBoth],
+                                ] as const
+                              ).map(([choiceKey, label]) => (
+                                <button
+                                  key={choiceKey}
+                                  type="button"
+                                  onClick={() =>
+                                    setHunkChoices((prev) => ({
+                                      ...prev,
+                                      [hunk.hunk_id]: choiceKey,
+                                    }))
+                                  }
+                                  className={cx(
+                                    "h-6 cursor-pointer rounded-md px-2 text-caption-2-medium transition-colors",
+                                    chosen === choiceKey
+                                      ? "bg-accent-500 text-text-white"
+                                      : "border border-separator-border bg-background-primary-default text-text-secondary hover:text-text-primary"
+                                  )}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 divide-y divide-separator-border md:grid-cols-2 md:divide-x md:divide-y-0">
+                            <div className="p-2.5">
+                              <p className="mb-1 text-caption-2-medium text-status-lime-text">
+                                {t.oursLabel}
+                              </p>
+                              <pre className="overflow-auto rounded-md bg-status-lime-background/25 p-2 font-code text-caption-2-regular text-text-primary">
+                                {hunk.ours_text || "(empty)"}
+                              </pre>
+                            </div>
+                            <div className="p-2.5">
+                              <p className="mb-1 text-caption-2-medium text-accent-500">
+                                {t.theirsLabel}
+                              </p>
+                              <pre className="overflow-auto rounded-md bg-accent-500/10 p-2 font-code text-caption-2-regular text-text-primary">
+                                {hunk.theirs_text || "(empty)"}
+                              </pre>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Warning Banner */}
                 <div
                   className={cx(
-                    "flex items-start gap-2 rounded-lg border px-3 py-2 text-caption-1-regular",
+                    "flex items-start gap-2 rounded-xl border px-3 py-2 text-caption-1-regular",
                     stage === "committed"
                       ? "border-status-lime-text/30 bg-status-lime-background/35 text-status-lime-text"
                       : stage === "undone"
                         ? "border-status-purple-text/30 bg-status-purple-background/35 text-status-purple-text"
-                        : primaryFile.status === "conflict"
-                          ? "border-status-rose-text/25 bg-status-rose-background/40 text-status-rose-text"
+                        : primaryFile.status === "conflict" && !allHunksResolved
+                          ? "border-status-rose-text/25 bg-status-rose-background/35 text-status-rose-text"
                           : "border-separator-border bg-background-secondary-default/70 text-text-secondary"
                   )}
                 >
@@ -238,43 +328,43 @@ export function SelectiveUndoModal({
                 </div>
 
                 {/* Diff / Merged Preview */}
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <div className="flex flex-col overflow-hidden rounded-lg border border-separator-border">
-                    <div className="border-b border-separator-border bg-background-secondary-default px-3 py-1.5 text-caption-2-semibold text-text-secondary">
-                      {primaryFile.status === "conflict"
-                        ? t.conflictMarkersTitle
-                        : t.dryRunPatchTitle}
+                {allConflictHunks.length === 0 && (
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className="flex flex-col overflow-hidden rounded-xl border border-separator-border">
+                      <div className="border-b border-separator-border bg-background-secondary-default px-3 py-1.5 text-caption-2-semibold text-text-secondary">
+                        {t.dryRunPatchTitle}
+                      </div>
+                      <pre className="max-h-56 overflow-auto bg-background-full p-3 font-code text-caption-2-regular leading-5 text-text-primary">
+                        {primaryFile.preview_diff ?? primaryFile.proposed_content ?? "(no diff)"}
+                      </pre>
                     </div>
-                    <pre className="max-h-56 overflow-auto bg-background-full p-3 font-code text-caption-2-regular leading-5 text-text-primary">
-                      {primaryFile.preview_diff ?? primaryFile.proposed_content ?? "(no diff)"}
-                    </pre>
-                  </div>
 
-                  <div className="flex flex-col overflow-hidden rounded-lg border border-separator-border">
-                    <div className="flex items-center justify-between border-b border-separator-border bg-background-secondary-default px-3 py-1.5">
-                      <span className="text-caption-2-semibold text-text-secondary">
-                        {stage === "undone"
-                          ? t.restoredUndoOfUndoTitle
-                          : t.resultingFileTitle}
-                      </span>
-                      {stage === "committed" && (
-                        <span className="font-code text-caption-2-medium text-status-lime-text">
-                          {t.chipCommitted}
+                    <div className="flex flex-col overflow-hidden rounded-xl border border-separator-border">
+                      <div className="flex items-center justify-between border-b border-separator-border bg-background-secondary-default px-3 py-1.5">
+                        <span className="text-caption-2-semibold text-text-secondary">
+                          {stage === "undone"
+                            ? t.restoredUndoOfUndoTitle
+                            : t.resultingFileTitle}
                         </span>
-                      )}
-                      {stage === "undone" && (
-                        <span className="font-code text-caption-2-medium text-status-purple-text">
-                          {t.chipRestored}
-                        </span>
-                      )}
+                        {stage === "committed" && (
+                          <span className="font-code text-caption-2-medium text-status-lime-text">
+                            {t.chipCommitted}
+                          </span>
+                        )}
+                        {stage === "undone" && (
+                          <span className="font-code text-caption-2-medium text-status-purple-text">
+                            {t.chipRestored}
+                          </span>
+                        )}
+                      </div>
+                      <pre className="max-h-56 overflow-auto bg-background-full p-3 font-code text-caption-2-regular leading-5 text-text-secondary">
+                        {stage === "undone" && sandboxResult
+                          ? sandboxResult.restored_after_undo_of_undo
+                          : primaryFile.proposed_content ?? "(file deleted)"}
+                      </pre>
                     </div>
-                    <pre className="max-h-56 overflow-auto bg-background-full p-3 font-code text-caption-2-regular leading-5 text-text-secondary">
-                      {stage === "undone" && sandboxResult
-                        ? sandboxResult.restored_after_undo_of_undo
-                        : primaryFile.proposed_content ?? "(file deleted)"}
-                    </pre>
                   </div>
-                </div>
+                )}
 
                 {/* Transactional Safety Proof */}
                 <div className="flex flex-wrap items-center gap-4 border-t border-separator-border pt-2.5 text-caption-2-regular text-text-secondary">
@@ -298,23 +388,29 @@ export function SelectiveUndoModal({
             <Button variant="secondary" size="small" onClick={close}>
               {t.close}
             </Button>
-            {activePlan && activePlan.conflict_count === 0 && stage === "dry_run" && (
-              <Button
-                variant="primary"
-                size="small"
-                leadingIcon={RiCheckDoubleLine}
-                disabled={loading}
-                onClick={() => {
-                  if (isRealMode) {
-                    void handleApplyReal();
-                  } else {
-                    setStage("committed");
-                  }
-                }}
-              >
-                {isRealMode ? t.applyRealRollback : t.applySelectiveUndo}
-              </Button>
-            )}
+            {activePlan &&
+              stage === "dry_run" &&
+              (activePlan.conflict_count === 0 || allHunksResolved) && (
+                <Button
+                  variant="primary"
+                  size="small"
+                  leadingIcon={RiCheckDoubleLine}
+                  disabled={loading}
+                  onClick={() => {
+                    if (isRealMode) {
+                      void handleApplyReal();
+                    } else {
+                      setStage("committed");
+                    }
+                  }}
+                >
+                  {activePlan.conflict_count > 0
+                    ? t.applyResolvedRollback
+                    : isRealMode
+                      ? t.applyRealRollback
+                      : t.applySelectiveUndo}
+                </Button>
+              )}
             {stage === "committed" && (
               <Button
                 variant="secondary"

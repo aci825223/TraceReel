@@ -1,21 +1,26 @@
 import { memo, useMemo, useState } from "react";
 import {
+  RiCheckboxBlankLine,
+  RiCheckboxFill,
   RiFileCodeLine,
+  RiFolderOpenLine,
   RiGitCommitLine,
   RiHistoryLine,
   RiRecordCircleLine,
   RiStopCircleLine,
 } from "@remixicon/react";
+import { HoverMarqueeText } from "@/components/tracereel/HoverMarqueeText";
 import { ToolbarButton } from "@/components/tracereel/ToolbarButton";
 import { formatCompactNumber, shortPath } from "@/lib/format";
 import { localizedFileChangeKind, useI18n } from "@/lib/i18n";
+import { pickWorkspaceFolder } from "@/lib/ipc";
 import type { RevisionWithDiff, TraceEvent, WatcherStatus } from "@/types/trace";
 import { cx } from "@/utils/cx";
 
 export interface RealUndoTarget {
   workspaceRoot: string;
-  revId: string;
-  relativePath: string;
+  revIds: string[];
+  label: string;
 }
 
 interface DiffWorkbenchProps {
@@ -65,6 +70,7 @@ export const DiffWorkbench = memo(function DiffWorkbench({
 }: DiffWorkbenchProps) {
   const { locale, t } = useI18n();
   const [selectedRevId, setSelectedRevId] = useState<string | null>(null);
+  const [checkedRevIds, setCheckedRevIds] = useState<string[]>([]);
 
   const fileDeltas = useMemo<FileDeltaRef[]>(() => {
     const out: FileDeltaRef[] = [];
@@ -118,33 +124,49 @@ export const DiffWorkbench = memo(function DiffWorkbench({
 
   const isWatching = Boolean(watchStatus?.active);
 
+  const toggleChecked = (revId: string) => {
+    setCheckedRevIds((prev) =>
+      prev.includes(revId) ? prev.filter((id) => id !== revId) : [...prev, revId]
+    );
+  };
+
+  const handleBrowseFolder = async () => {
+    const picked = await pickWorkspaceFolder(watchPath);
+    if (picked) {
+      onWatchPathChange(picked);
+    }
+  };
+
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background-primary-default">
-      {/* Unified Header with Clean 2-Tab Switcher (Session Diff | Live Snapshots) */}
+      {/* Tessera-Style Underline Tab Header */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator-border px-3">
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex h-full items-center gap-4">
           <button
             type="button"
             onClick={() => onTabChange("session")}
             className={cx(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-caption-1-medium transition-colors duration-150",
+              "relative inline-flex h-full cursor-pointer items-center gap-1.5 text-caption-1-medium transition-colors duration-150",
               activeTab === "session"
-                ? "bg-background-tertiary-default text-text-primary"
-                : "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary"
+                ? "text-text-primary"
+                : "text-text-secondary hover:text-text-primary"
             )}
           >
             <RiFileCodeLine className="size-3.5" aria-hidden />
             <span>{t.tabSessionDiff}</span>
+            {activeTab === "session" && (
+              <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-full bg-accent-500" />
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => onTabChange("live")}
             className={cx(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-caption-1-medium transition-colors duration-150",
+              "relative inline-flex h-full cursor-pointer items-center gap-1.5 text-caption-1-medium transition-colors duration-150",
               activeTab === "live"
-                ? "bg-background-tertiary-default text-text-primary"
-                : "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary"
+                ? "text-text-primary"
+                : "text-text-secondary hover:text-text-primary"
             )}
           >
             <span
@@ -154,6 +176,9 @@ export const DiffWorkbench = memo(function DiffWorkbench({
               )}
             />
             <span>{t.tabLiveCaptures(liveRevisions.length)}</span>
+            {activeTab === "live" && (
+              <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-full bg-accent-500" />
+            )}
           </button>
         </div>
 
@@ -165,6 +190,20 @@ export const DiffWorkbench = memo(function DiffWorkbench({
           >
             {t.selectiveUndoDryRun}
           </ToolbarButton>
+        ) : checkedRevIds.length > 0 && activeLiveRev ? (
+          <ToolbarButton
+            tone="solid"
+            icon={RiHistoryLine}
+            onClick={() =>
+              onOpenRealUndo({
+                workspaceRoot: activeLiveRev.revision.workspace_root,
+                revIds: checkedRevIds,
+                label: `${checkedRevIds.length} revisions`,
+              })
+            }
+          >
+            {t.batchUndoBtn(checkedRevIds.length)}
+          </ToolbarButton>
         ) : (
           activeLiveRev && (
             <ToolbarButton
@@ -173,8 +212,8 @@ export const DiffWorkbench = memo(function DiffWorkbench({
               onClick={() =>
                 onOpenRealUndo({
                   workspaceRoot: activeLiveRev.revision.workspace_root,
-                  revId: activeLiveRev.revision.rev_id,
-                  relativePath: activeLiveRev.revision.relative_path,
+                  revIds: [activeLiveRev.revision.rev_id],
+                  label: activeLiveRev.revision.relative_path,
                 })
               }
             >
@@ -206,7 +245,7 @@ export const DiffWorkbench = memo(function DiffWorkbench({
                 className={cx(
                   "h-6 shrink-0 cursor-pointer rounded-md px-2 font-code text-caption-2-medium transition-colors duration-150",
                   isCurrent
-                    ? "bg-background-primary-default text-text-primary ring-1 ring-inset ring-separator-border"
+                    ? "tr-card text-text-primary ring-1 ring-inset ring-separator-border"
                     : "text-text-secondary hover:bg-background-tertiary-default/60 hover:text-text-primary"
                 )}
               >
@@ -217,10 +256,10 @@ export const DiffWorkbench = memo(function DiffWorkbench({
         </div>
       )}
 
-      {/* TAB 2: Live CAS FS Watcher Controls + Captured Revisions Strip */}
+      {/* TAB 2: Live CAS FS Watcher Controls + Native Folder Picker + Multi-Select Revisions */}
       {activeTab === "live" && (
         <div className="flex shrink-0 flex-col border-b border-separator-border bg-background-secondary-default/40">
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
             <input
               type="text"
               value={watchPath}
@@ -229,6 +268,14 @@ export const DiffWorkbench = memo(function DiffWorkbench({
               placeholder={t.watchPathPlaceholder}
               className="h-7 min-w-0 flex-1 rounded-md border border-separator-border bg-background-primary-default px-2.5 font-code text-caption-1-regular text-text-primary outline-none focus:ring-2 focus:ring-border-focus-ring disabled:opacity-60"
             />
+            <ToolbarButton
+              tone="outline"
+              icon={RiFolderOpenLine}
+              disabled={isWatching || watchBusy}
+              onClick={() => void handleBrowseFolder()}
+            >
+              {t.pickFolderBtn}
+            </ToolbarButton>
             {isWatching ? (
               <ToolbarButton
                 tone="outline"
@@ -274,44 +321,63 @@ export const DiffWorkbench = memo(function DiffWorkbench({
             </div>
           )}
 
-          {/* Captured Revisions Quick Selector */}
+          {/* Captured Revisions Multi-Select List */}
           {liveRevisions.length > 0 && (
-            <div className="flex max-h-28 flex-col gap-px overflow-y-auto border-t border-separator-border p-1.5">
+            <div className="flex max-h-32 flex-col gap-px overflow-y-auto border-t border-separator-border p-1.5">
               {liveRevisions.map((item) => {
                 const rev = item.revision;
                 const isSelected = activeLiveRev?.revision.rev_id === rev.rev_id;
+                const isChecked = checkedRevIds.includes(rev.rev_id);
                 return (
-                  <button
+                  <div
                     key={rev.rev_id}
-                    type="button"
-                    onClick={() => setSelectedRevId(rev.rev_id)}
                     className={cx(
-                      "flex h-6.5 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-left transition-colors duration-100",
+                      "flex h-7 w-full items-center justify-between gap-2 rounded-md px-2 transition-colors duration-100",
                       isSelected
                         ? "bg-background-tertiary-default text-text-primary"
                         : "text-text-secondary hover:bg-background-secondary-hover"
                     )}
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className={cx(
-                          "size-1.5 shrink-0 rounded-full",
-                          rev.change_kind === "deleted"
-                            ? "bg-status-rose-text"
-                            : "bg-status-lime-text"
-                        )}
-                      />
-                      <span className="shrink-0 font-code text-caption-2-medium">
-                        {localizedFileChangeKind(rev.change_kind, locale)}
+                    <button
+                      type="button"
+                      onClick={() => toggleChecked(rev.rev_id)}
+                      className="flex shrink-0 cursor-pointer items-center text-text-tertiary hover:text-accent-500"
+                      aria-label="Select revision for batch undo"
+                    >
+                      {isChecked ? (
+                        <RiCheckboxFill className="size-3.5 text-accent-500" />
+                      ) : (
+                        <RiCheckboxBlankLine className="size-3.5" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRevId(rev.rev_id)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left"
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2">
+                        <span
+                          className={cx(
+                            "size-1.5 shrink-0 rounded-full",
+                            rev.change_kind === "deleted"
+                              ? "bg-status-rose-text"
+                              : "bg-status-lime-text"
+                          )}
+                        />
+                        <span className="shrink-0 font-code text-caption-2-medium">
+                          {localizedFileChangeKind(rev.change_kind, locale)}
+                        </span>
+                        <HoverMarqueeText
+                          text={shortPath(rev.relative_path)}
+                          className="flex-1 font-code text-caption-2-regular text-text-primary"
+                        />
                       </span>
-                      <span className="truncate font-code text-caption-2-regular text-text-primary">
-                        {shortPath(rev.relative_path)}
+                      <span className="shrink-0 font-code text-caption-2-regular text-text-tertiary tabular-nums">
+                        {new Date(rev.timestamp_ms).toLocaleTimeString()}
                       </span>
-                    </span>
-                    <span className="shrink-0 font-code text-caption-2-regular text-text-tertiary tabular-nums">
-                      {new Date(rev.timestamp_ms).toLocaleTimeString()}
-                    </span>
-                  </button>
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -319,7 +385,7 @@ export const DiffWorkbench = memo(function DiffWorkbench({
         </div>
       )}
 
-      {/* Code Diff Viewport (shared cleanly by Session Diff & Live Snapshots) */}
+      {/* Code Diff Viewport */}
       <div className="flex-1 overflow-auto bg-background-full py-2 font-code text-caption-1-regular">
         {diffLines.length > 0 ? (
           <div className="flex flex-col">
@@ -352,8 +418,8 @@ export const DiffWorkbench = memo(function DiffWorkbench({
             )}
           </div>
         ) : activeTab === "live" ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center">
-            <div className="flex size-9 items-center justify-center rounded-lg border border-separator-border bg-background-secondary-default text-foreground-icon-tertiary">
+          <div className="tr-hatch flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center">
+            <div className="tr-card flex size-10 items-center justify-center rounded-xl border border-separator-border text-accent-500">
               <RiRecordCircleLine className="size-4" aria-hidden />
             </div>
             <div>
@@ -364,8 +430,8 @@ export const DiffWorkbench = memo(function DiffWorkbench({
             </div>
           </div>
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-            <div className="flex size-9 items-center justify-center rounded-lg border border-separator-border bg-background-secondary-default text-foreground-icon-tertiary">
+          <div className="tr-hatch flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+            <div className="tr-card flex size-10 items-center justify-center rounded-xl border border-separator-border text-foreground-icon-tertiary">
               <RiGitCommitLine className="size-4" aria-hidden />
             </div>
             <div>
